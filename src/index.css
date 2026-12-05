@@ -1,0 +1,218 @@
+@import "tailwindcss";
+
+:root {
+  --sahayak-bg: #0F1419;
+  --sahayak-surface: #171E26;
+  --sahayak-accent: #5EC2B1;
+}
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #0F1419;
+  --color-marine: #171E26;
+  --color-marine-elevated: #1D2630;
+  --color-mint: #5EC2B1;
+  --color-mint-hover: #70D0BF;
+  --color-sand: #F5F3EE;
+  --color-verified: #10B981;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--sahayak-bg);
+    color: #F5F3EE;
+    font-family: var(--font-sans);
+    scroll-padding-top: 5.25rem;
+    overflow-x: hidden;
+    width: 100%;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--sahayak-accent);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--sahayak-accent);
+    outline-offset: 2px;
+  }
+}
+
+.sahayak-card {
+  background-color: var(--sahayak-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+}
+
+.sahayak-accent-bg {
+  background-color: var(--sahayak-accent);
+}
+
+.sahayak-accent-text {
+  color: var(--sahayak-accent);
+}
+
+.sahayak-glow-cta {
+  box-shadow: 0 0 24px -4px color-mix(in srgb, var(--sahayak-accent) 42%, transparent),
+    0 8px 20px -10px color-mix(in srgb, var(--sahayak-accent) 55%, transparent);
+}
+
+.sahayak-glow-cta:hover {
+  box-shadow: 0 0 30px -2px color-mix(in srgb, var(--sahayak-accent) 58%, transparent),
+    0 10px 24px -8px color-mix(in srgb, var(--sahayak-accent) 62%, transparent);
+}
+
+/* 3D Mini Cartoon Sahayak Worker Animations */
+@keyframes sahayak-mascot-idle {
+  0%, 100% {
+    transform: perspective(600px) translateY(0px) rotateY(-6deg);
+  }
+  50% {
+    transform: perspective(600px) translateY(-4px) rotateY(6deg);
+  }
+}
+
+@keyframes sahayak-mascot-walk-bob {
+  0%, 100% {
+    transform: perspective(600px) translateY(0px) rotateZ(6deg) rotateY(10deg);
+  }
+  50% {
+    transform: perspective(600px) translateY(-5px) rotateZ(9deg) rotateY(14deg);
+  }
+}
+
+@keyframes sahayak-mascot-bounce {
+  0% {
+    transform: perspective(600px) translateY(0px) scale(1, 1);
+  }
+  25% {
+    transform: perspective(600px) translateY(2px) scale(1.07, 0.92);
+  }
+  55% {
+    transform: perspective(600px) translateY(-10px) scale(0.96, 1.05);
+  }
+  80% {
+    transform: perspective(600px) translateY(1px) scale(1.03, 0.97);
+  }
+  100% {
+    transform: perspective(600px) translateY(0px) scale(1, 1);
+  }
+}
+
+@keyframes sahayak-limb-swing-a {
+  0%, 100% {
+    transform: rotate(-24deg);
+  }
+  50% {
+    transform: rotate(24deg);
+  }
+}
+
+@keyframes sahayak-limb-swing-b {
+  0%, 100% {
+    transform: rotate(24deg);
+  }
+  50% {
+    transform: rotate(-24deg);
+  }
+}
+
+@keyframes sahayak-arm-wave {
+  0%, 100% {
+    transform: rotate(-125deg);
+  }
+  30% {
+    transform: rotate(-152deg);
+  }
+  60% {
+    transform: rotate(-118deg);
+  }
+  85% {
+    transform: rotate(-146deg);
+  }
+}
+
+@keyframes sahayak-click-ripple {
+  0% {
+    transform: translate(-50%, -50%) perspective(300px) rotateX(56deg) scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) perspective(300px) rotateX(56deg) scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes sahayak-bubble-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0px) scale(1);
+  }
+}
+
+.sahayak-mascot-idle {
+  animation: sahayak-mascot-idle 2.8s ease-in-out infinite;
+}
+
+.sahayak-mascot-walk {
+  animation: sahayak-mascot-walk-bob 0.34s ease-in-out infinite;
+}
+
+.sahayak-mascot-arrived {
+  animation: sahayak-mascot-bounce 0.65s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.sahayak-leg-left-walk {
+  transform-origin: 33px 64px;
+  animation: sahayak-limb-swing-a 0.34s ease-in-out infinite;
+}
+
+.sahayak-leg-right-walk {
+  transform-origin: 47px 64px;
+  animation: sahayak-limb-swing-b 0.34s ease-in-out infinite;
+}
+
+.sahayak-arm-left-walk {
+  transform-origin: 24px 47px;
+  animation: sahayak-limb-swing-b 0.34s ease-in-out infinite;
+}
+
+.sahayak-arm-right-walk {
+  transform-origin: 56px 47px;
+  animation: sahayak-limb-swing-a 0.34s ease-in-out infinite;
+}
+
+.sahayak-arm-right-wave {
+  transform-origin: 56px 47px;
+  animation: sahayak-arm-wave 0.7s ease-in-out 2;
+}
+
+.sahayak-click-ripple {
+  animation: sahayak-click-ripple 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.sahayak-bubble-pop {
+  animation: sahayak-bubble-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

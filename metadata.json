@@ -1,0 +1,8 @@
+{
+  "name": "Sahayak — Andaman & Nicobar Islands",
+  "description": "Official website for Sahayak — ID-verified home services, caregivers, technicians, and builders across the Andaman & Nicobar Islands.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

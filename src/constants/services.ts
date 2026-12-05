@@ -1,0 +1,145 @@
+import { KycIdType, ServiceCategoryMeta, ServiceIconKey } from '../types';
+
+export const HERO_COAST_IMAGE = '/src/assets/images/andaman_coast_twilight_1796489712278.jpg';
+export const BANNER_HORIZON_IMAGE = '/src/assets/images/andaman_island_horizon_1796489712821.jpg';
+
+export const KYC_ID_TYPES: KycIdType[] = [
+  'Aadhaar Card',
+  'Driving License',
+  'PAN Card',
+  'Election Card',
+  'Island Card',
+];
+
+export const SERVICE_ICON_OPTIONS: { key: ServiceIconKey; label: string }[] = [
+  { key: 'heart-pulse', label: 'Medical / Attendant' },
+  { key: 'wind', label: 'AC / Cooling' },
+  { key: 'home', label: 'Home / Maid' },
+  { key: 'hard-hat', label: 'Builders / Civil' },
+  { key: 'hammer', label: 'Contract / Tools' },
+  { key: 'heart-handshake', label: 'Elderly Care' },
+  { key: 'baby', label: 'Baby Care' },
+  { key: 'wrench', label: 'Plumber' },
+  { key: 'zap', label: 'Electrician' },
+  { key: 'ruler', label: 'Carpenter' },
+  { key: 'paint-roller', label: 'Painter' },
+  { key: 'truck', label: 'Shifting / Transport' },
+  { key: 'car', label: 'Driver / Cab' },
+  { key: 'shield', label: 'Security / Guard' },
+  { key: 'leaf', label: 'Gardener' },
+  { key: 'scissors', label: 'Tailor / Grooming' },
+  { key: 'stethoscope', label: 'Nurse / Clinic' },
+  { key: 'laptop', label: 'Tech / CCTV' },
+];
+
+export const DEFAULT_BRANDING = {
+  customLogoUrl: '',
+  primaryAccent: '#5EC2B1',
+  backgroundColor: '#0F1419',
+  cardSurfaceColor: '#171E26',
+  heroHeadline: 'Trusted Home Work & Care Across Andaman & Nicobar Islands',
+  heroSubtitle:
+    'Find ID-verified maids, AC technicians, builders, hospital patient attendants, elderly caregivers, and more.',
+};
+
+export const SERVICE_CATEGORIES: ServiceCategoryMeta[] = [
+  {
+    id: 'hospital-patient-attendant',
+    name: 'Hospital Patient Attendant',
+    shortSummary: 'Day and night bedside care at island hospitals and clinics.',
+    keywords: ['hospital', 'patient', 'attendant', 'nurse', 'bedside', 'care', 'gb pant', 'medical'],
+    iconKey: 'heart-pulse',
+    active: true,
+    orderIndex: 0,
+  },
+  {
+    id: 'ac-repair',
+    name: 'AC Repair',
+    shortSummary: 'Split & window AC servicing, gas refill, and salt-air coil cleaning.',
+    keywords: ['ac', 'air conditioner', 'cooling', 'repair', 'technician', 'gas', 'hvac', 'service'],
+    iconKey: 'wind',
+    active: true,
+    orderIndex: 1,
+  },
+  {
+    id: 'maid-housekeeping',
+    name: 'Maid / Housekeeping',
+    shortSummary: 'Daily cleaning, kitchen support, laundry, and full-home upkeep.',
+    keywords: ['maid', 'housekeeping', 'cleaning', 'domestic', 'helper', 'cook', 'home'],
+    iconKey: 'home',
+    active: true,
+    orderIndex: 2,
+  },
+  {
+    id: 'builders',
+    name: 'Builders',
+    shortSummary: 'Masonry, concrete work, home renovations, and weatherproofing.',
+    keywords: ['builder', 'builders', 'mason', 'construction', 'renovation', 'civil', 'roof'],
+    iconKey: 'hard-hat',
+    active: true,
+    orderIndex: 3,
+  },
+  {
+    id: 'contract-workers-mazdoor',
+    name: 'Contract Workers / Mazdoor',
+    shortSummary: 'Reliable daily-wage helpers for loading, clearing, and site work.',
+    keywords: ['contract', 'workers', 'mazdoor', 'labour', 'labor', 'helper', 'shifting', 'site'],
+    iconKey: 'hammer',
+    active: true,
+    orderIndex: 4,
+  },
+  {
+    id: 'elderly-caregiver',
+    name: 'Elderly Caregiver',
+    shortSummary: 'Compassionate home assistance, mobility support, and companionship.',
+    keywords: ['elderly', 'senior', 'caregiver', 'caretaker', 'old age', 'home care'],
+    iconKey: 'heart-handshake',
+    active: true,
+    orderIndex: 5,
+  },
+  {
+    id: 'newborn-post-birth-baby-massage',
+    name: 'Newborn & Post-Birth Baby Massage',
+    shortSummary: 'Experienced postnatal mother and newborn baby massage care.',
+    keywords: ['newborn', 'baby', 'massage', 'post-birth', 'postnatal', 'mother', 'japa', 'infant'],
+    iconKey: 'baby',
+    active: true,
+    orderIndex: 6,
+  },
+  {
+    id: 'plumber',
+    name: 'Plumber',
+    shortSummary: 'Pipe leaks, overhead tanks, motor fittings, and bathroom fixtures.',
+    keywords: ['plumber', 'plumbing', 'pipe', 'leak', 'tap', 'water', 'tank', 'motor'],
+    iconKey: 'wrench',
+    active: true,
+    orderIndex: 7,
+  },
+  {
+    id: 'electrician',
+    name: 'Electrician',
+    shortSummary: 'Wiring, inverter setup, fan & switchboard repairs, and fault checks.',
+    keywords: ['electrician', 'electrical', 'wiring', 'inverter', 'fan', 'switch', 'power', 'mcb'],
+    iconKey: 'zap',
+    active: true,
+    orderIndex: 8,
+  },
+  {
+    id: 'carpenter',
+    name: 'Carpenter',
+    shortSummary: 'Doors, humid-climate wood repairs, modular shelves, and locks.',
+    keywords: ['carpenter', 'wood', 'furniture', 'door', 'lock', 'wardrobe', 'cabinet'],
+    iconKey: 'ruler',
+    active: true,
+    orderIndex: 9,
+  },
+  {
+    id: 'painter',
+    name: 'Painter',
+    shortSummary: 'Interior repaints, damp-proof coastal exterior coats, and putty work.',
+    keywords: ['painter', 'painting', 'wall', 'waterproof', 'putty', 'exterior', 'interior'],
+    iconKey: 'paint-roller',
+    active: true,
+    orderIndex: 10,
+  },
+];

@@ -1,0 +1,349 @@
+import { DEFAULT_BRANDING, SERVICE_CATEGORIES } from '../constants/services';
+import {
+  BloodDonor,
+  BrandingSettings,
+  CustomerReview,
+  OwnerSettings,
+  ServiceCategoryMeta,
+  WorkerProfile,
+} from '../types';
+
+const SETTINGS_KEY = 'sahayak_owner_settings_v1';
+const LOCAL_WORKERS_KEY = 'sahayak_local_workers_v1';
+const LOCAL_REVIEWS_KEY = 'sahayak_local_reviews_v1';
+const LOCAL_BLOOD_DONORS_KEY = 'sahayak_blood_donors_v1';
+const LOCAL_CATEGORIES_KEY = 'sahayak_categories_v1';
+
+export const DEFAULT_APK_PATH = '/sahayak.apk';
+export const APK_DOWNLOAD_FILENAME = 'Sahayak-Andaman.apk';
+
+export const DEFAULT_OWNER_SETTINGS: OwnerSettings = {
+  liveAppUrl: '',
+  apkDownloadUrl: '',
+  ownerPin: '123456',
+  branding: { ...DEFAULT_BRANDING },
+  firebaseConfig: null,
+};
+
+export function sanitizeExternalUrl(raw: string | undefined | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeApkDownloadUrl(raw: string | undefined | null): {
+  url: string;
+  convertedFromDrive: boolean;
+} {
+  if (!raw) return { url: '', convertedFromDrive: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { url: '', convertedFromDrive: false };
+
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return { url: trimmed, convertedFromDrive: false };
+  }
+
+  const safe = sanitizeExternalUrl(trimmed);
+  if (!safe) return { url: '', convertedFromDrive: false };
+
+  try {
+    const parsed = new URL(safe);
+    if (parsed.hostname.includes('drive.google.com')) {
+      const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (fileMatch && fileMatch[1]) {
+        return {
+          url: `https://drive.google.com/uc?export=download&id=${fileMatch[1]}`,
+          convertedFromDrive: true,
+        };
+      }
+      const idParam = parsed.searchParams.get('id');
+      if (idParam && /^[a-zA-Z0-9_-]+$/.test(idParam)) {
+        const directUrl = `https://drive.google.com/uc?export=download&id=${idParam}`;
+        return {
+          url: directUrl,
+          convertedFromDrive: directUrl !== safe,
+        };
+      }
+    }
+  } catch {
+    // Fallback to validated URL
+  }
+
+  return { url: safe, convertedFromDrive: false };
+}
+
+export function resolveApkDownloadUrl(configuredApkUrl: string | undefined | null): string {
+  const { url } = normalizeApkDownloadUrl(configuredApkUrl);
+  return url || DEFAULT_APK_PATH;
+}
+
+export function triggerDirectApkDownload(
+  url: string,
+  filename: string = APK_DOWNLOAD_FILENAME
+): void {
+  const resolved = resolveApkDownloadUrl(url);
+  const anchor = document.createElement('a');
+  anchor.href = resolved;
+  anchor.setAttribute('download', filename);
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
+
+export function loadOwnerSettings(): OwnerSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_OWNER_SETTINGS, branding: { ...DEFAULT_BRANDING } };
+    const parsed = JSON.parse(raw) as Partial<OwnerSettings>;
+    const rawBranding = (parsed.branding || {}) as Partial<BrandingSettings>;
+
+    return {
+      liveAppUrl: typeof parsed.liveAppUrl === 'string' ? parsed.liveAppUrl : '',
+      apkDownloadUrl: typeof parsed.apkDownloadUrl === 'string' ? parsed.apkDownloadUrl : '',
+      ownerPin:
+        typeof parsed.ownerPin === 'string' && /^\d{6}$/.test(parsed.ownerPin)
+          ? parsed.ownerPin
+          : '123456',
+      branding: {
+        customLogoUrl:
+          typeof rawBranding.customLogoUrl === 'string' ? rawBranding.customLogoUrl : '',
+        primaryAccent:
+          typeof rawBranding.primaryAccent === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawBranding.primaryAccent)
+            ? rawBranding.primaryAccent
+            : DEFAULT_BRANDING.primaryAccent,
+        backgroundColor:
+          typeof rawBranding.backgroundColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawBranding.backgroundColor)
+            ? rawBranding.backgroundColor
+            : DEFAULT_BRANDING.backgroundColor,
+        cardSurfaceColor:
+          typeof rawBranding.cardSurfaceColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(rawBranding.cardSurfaceColor)
+            ? rawBranding.cardSurfaceColor
+            : DEFAULT_BRANDING.cardSurfaceColor,
+        heroHeadline:
+          typeof rawBranding.heroHeadline === 'string' && rawBranding.heroHeadline.trim()
+            ? rawBranding.heroHeadline
+            : DEFAULT_BRANDING.heroHeadline,
+        heroSubtitle:
+          typeof rawBranding.heroSubtitle === 'string' && rawBranding.heroSubtitle.trim()
+            ? rawBranding.heroSubtitle
+            : DEFAULT_BRANDING.heroSubtitle,
+      },
+      firebaseConfig:
+        parsed.firebaseConfig &&
+        typeof parsed.firebaseConfig.apiKey === 'string' &&
+        typeof parsed.firebaseConfig.projectId === 'string'
+          ? {
+              apiKey: parsed.firebaseConfig.apiKey,
+              authDomain: parsed.firebaseConfig.authDomain || '',
+              projectId: parsed.firebaseConfig.projectId,
+              storageBucket: parsed.firebaseConfig.storageBucket || '',
+              messagingSenderId: parsed.firebaseConfig.messagingSenderId || '',
+              appId: parsed.firebaseConfig.appId || '',
+            }
+          : null,
+    };
+  } catch {
+    return { ...DEFAULT_OWNER_SETTINGS, branding: { ...DEFAULT_BRANDING } };
+  }
+}
+
+export function saveOwnerSettings(settings: OwnerSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalWorkers(): WorkerProfile[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_WORKERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is WorkerProfile =>
+          item &&
+          typeof item.id === 'string' &&
+          typeof item.fullName === 'string'
+      )
+      .map((item) => {
+        const status =
+          item.status === 'verified' || item.status === 'pending' || item.status === 'blocked'
+            ? item.status
+            : item.verified
+            ? 'verified'
+            : 'pending';
+        return {
+          ...item,
+          workerId: item.workerId || 'PENDING',
+          status,
+          verified: status === 'verified',
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalWorkers(workers: WorkerProfile[]): void {
+  try {
+    localStorage.setItem(LOCAL_WORKERS_KEY, JSON.stringify(workers));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalReviews(): CustomerReview[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_REVIEWS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CustomerReview =>
+        item &&
+        typeof item.id === 'string' &&
+        typeof item.customerName === 'string' &&
+        typeof item.reviewText === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalReviews(reviews: CustomerReview[]): void {
+  try {
+    localStorage.setItem(LOCAL_REVIEWS_KEY, JSON.stringify(reviews));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalBloodDonors(): BloodDonor[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_BLOOD_DONORS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is BloodDonor =>
+        item &&
+        typeof item.id === 'string' &&
+        typeof item.fullName === 'string' &&
+        typeof item.bloodGroup === 'string' &&
+        typeof item.mobile === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalBloodDonors(donors: BloodDonor[]): void {
+  try {
+    localStorage.setItem(LOCAL_BLOOD_DONORS_KEY, JSON.stringify(donors));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function loadLocalCategories(): ServiceCategoryMeta[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CATEGORIES_KEY);
+    if (!raw) return SERVICE_CATEGORIES.map((c) => ({ ...c }));
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return SERVICE_CATEGORIES.map((c) => ({ ...c }));
+    }
+    return parsed
+      .filter(
+        (item): item is ServiceCategoryMeta =>
+          item && typeof item.id === 'string' && typeof item.name === 'string'
+      )
+      .map((item, idx) => ({
+        ...item,
+        active: item.active !== false,
+        orderIndex: typeof item.orderIndex === 'number' ? item.orderIndex : idx,
+        keywords: Array.isArray(item.keywords) ? item.keywords : [item.name.toLowerCase()],
+      }))
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+  } catch {
+    return SERVICE_CATEGORIES.map((c) => ({ ...c }));
+  }
+}
+
+export function saveLocalCategories(categories: ServiceCategoryMeta[]): void {
+  try {
+    localStorage.setItem(LOCAL_CATEGORIES_KEY, JSON.stringify(categories));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function generateNextSahayakWorkerId(existingWorkers: WorkerProfile[]): string {
+  let maxNum = 100;
+  for (const w of existingWorkers) {
+    const match = w.workerId.match(/SHY-(\d+)/i);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  }
+  return `SHY-${maxNum + 1}`;
+}
+
+export function compressImageFileToDataUrl(
+  file: File,
+  maxDimension: number = 480,
+  quality: number = 0.82
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(outputType, quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function triggerExternalNavigation(url: string): void {
+  const safeUrl = sanitizeExternalUrl(url);
+  if (!safeUrl) return;
+  const anchor = document.createElement('a');
+  anchor.href = safeUrl;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
