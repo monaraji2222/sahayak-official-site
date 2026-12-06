@@ -26,8 +26,98 @@ export const CATEGORIES_COLLECTION = 'sahayak_categories';
 export const CONFIG_COLLECTION = 'sahayak_config';
 export const CONFIG_DOC_ID = 'master_settings';
 
+export const SAHAYAK_OWNER_NAME = 'Mohan Prakash';
+export const SAHAYAK_REGION_NAME = 'Andaman & Nicobar Islands';
+export const SAHAYAK_PROJECT_ID = 'sahayak-andaman';
+export const SAHAYAK_DEFAULT_DATABASE_ID =
+  'ai-studio-android-sahayak-106a242b-1dd2-46c4-917b-233d3e1ccc70';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  projectId: string | null;
+}
+
+function reportFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  severity: 'error' | 'warn' = 'error'
+): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const errInfo: FirestoreErrorInfo = {
+    error: message,
+    operationType,
+    path,
+    projectId: activeApp?.options?.projectId ?? SAHAYAK_PROJECT_ID,
+  };
+  if (severity === 'warn') {
+    console.warn('Firestore Warning:', JSON.stringify(errInfo));
+  } else {
+    console.error('Firestore Error:', JSON.stringify(errInfo));
+  }
+  return message;
+}
+
 let activeApp: FirebaseApp | null = null;
 let activeDb: Firestore | null = null;
+let activeDatabaseId: string = SAHAYAK_DEFAULT_DATABASE_ID;
+let syncSessionCounter = 0;
+
+export function resolveConfiguredDatabaseId(config?: FirebaseConfigInput | null): string {
+  const raw = (config?.firestoreDatabaseId || config?.databaseId || '').trim();
+  return raw || SAHAYAK_DEFAULT_DATABASE_ID;
+}
+
+function getFirestoreForDatabase(
+  firestore: typeof import('firebase/firestore'),
+  firebaseApp: FirebaseApp,
+  firestoreDatabaseId?: string
+): Firestore {
+  const trimmed = (firestoreDatabaseId || '').trim() || SAHAYAK_DEFAULT_DATABASE_ID;
+  if (trimmed === '(default)') {
+    return firestore.getFirestore(firebaseApp);
+  }
+  return firestore.getFirestore(firebaseApp, trimmed);
+}
+
+function formatFirestoreDiagnostic(
+  rawMsg: string,
+  projectId: string,
+  databaseLabel: string
+): string {
+  const lower = rawMsg.toLowerCase();
+  if (
+    lower.includes('permission-denied') ||
+    lower.includes('missing or insufficient permissions')
+  ) {
+    return `Firestore security rules in "${projectId}" (database: ${databaseLabel}) are blocking access to sahayak_config or sahayak_reviews. Update rules in Firebase Console, then click Retry Sync.`;
+  }
+  if (
+    lower.includes('not-found') ||
+    lower.includes('does not exist') ||
+    lower.includes('database') && lower.includes('not found')
+  ) {
+    return `Firestore database "${databaseLabel}" was not found in project "${projectId}". Verify the exact Firestore Database ID in Firebase Console, then click Retry Sync.`;
+  }
+  if (lower.includes('invalid-api-key') || lower.includes('api-key')) {
+    return `Firebase API Key or App ID for "${projectId}" appears invalid. Verify your firebaseConfig credentials below and save again.`;
+  }
+  if (lower.includes('timed out')) {
+    return `Timed out reaching Firestore database "${databaseLabel}" in "${projectId}". Check network access, database ID, and Firestore rules, then click Retry Sync.`;
+  }
+  return `Unable to reach Firestore database "${databaseLabel}" in "${projectId}" (${rawMsg || 'offline or rules pending'}). Local backup is safely active—click Retry Sync anytime.`;
+}
 
 type FirebaseModules = {
   app: typeof import('firebase/app');
@@ -175,23 +265,35 @@ function mapReviewDoc(docId: string, data: Record<string, unknown>): CustomerRev
   const rawRating = Number(data.rating ?? data.stars ?? 5);
   const rating = Number.isFinite(rawRating) ? Math.min(5, Math.max(1, Math.round(rawRating))) : 5;
 
+  const area = String(
+    data.area ?? data.locality ?? data.location ?? data.island ?? ''
+  ).trim() || undefined;
+
   const serviceCategory = String(
-    data.serviceCategory ?? data.category ?? data.service ?? 'Home Service'
+    data.serviceCategory ?? data.category ?? data.service ?? 'Sahayak App'
   ).trim();
 
   const workerId = String(data.workerId ?? data.sahayakId ?? '').trim() || undefined;
   const date = extractDateString(data.date ?? data.createdAt ?? data.timestamp);
+  const approved =
+    typeof data.approved === 'boolean'
+      ? data.approved
+      : typeof data.isApproved === 'boolean'
+      ? data.isApproved
+      : true;
   const pinned = data.pinned === true || data.isPinned === true;
   const orderIndex = typeof data.orderIndex === 'number' ? data.orderIndex : undefined;
 
   return {
     id: docId,
     customerName,
+    area,
     serviceCategory,
     workerId,
     rating,
     reviewText,
     date,
+    approved,
     pinned,
     orderIndex,
     source: 'firebase',
@@ -284,19 +386,21 @@ export async function disconnectFirebaseSync(): Promise<void> {
   }
   activeApp = null;
   activeDb = null;
+  activeDatabaseId = SAHAYAK_DEFAULT_DATABASE_ID;
 }
 
 export interface FirebaseSubscriptionCallbacks {
-  onWorkers: (workers: WorkerProfile[]) => void;
+  onWorkers?: (workers: WorkerProfile[]) => void;
   onReviews: (reviews: CustomerReview[]) => void;
-  onBloodDonors: (donors: BloodDonor[]) => void;
-  onCategories: (categories: ServiceCategoryMeta[]) => void;
+  onBloodDonors?: (donors: BloodDonor[]) => void;
+  onCategories?: (categories: ServiceCategoryMeta[]) => void;
   onCloudConfig: (
     config: Partial<
       Pick<
         OwnerSettings,
         | 'liveAppUrl'
         | 'apkDownloadUrl'
+        | 'appVersionLabel'
         | 'apkFileName'
         | 'apkFileSizeBytes'
         | 'apkUploadedAt'
@@ -314,111 +418,214 @@ export async function startFirebaseSync(
   config: FirebaseConfigInput,
   callbacks: FirebaseSubscriptionCallbacks
 ): Promise<() => void> {
+  const sessionId = ++syncSessionCounter;
+  let disposed = false;
+
   callbacks.onStatus('connecting');
   await disconnectFirebaseSync();
+
+  if (disposed || sessionId !== syncSessionCounter) {
+    return () => {};
+  }
 
   const unsubscribers: Unsubscribe[] = [];
 
   try {
     const { app, firestore } = await loadFirebaseModules();
 
+    if (disposed || sessionId !== syncSessionCounter) {
+      return () => {};
+    }
+
+    const projectId = config.projectId.trim() || SAHAYAK_PROJECT_ID;
     activeApp = app.initializeApp(
       {
         apiKey: config.apiKey.trim(),
-        authDomain: config.authDomain.trim(),
-        projectId: config.projectId.trim(),
-        storageBucket: config.storageBucket.trim() || undefined,
+        authDomain: config.authDomain.trim() || `${projectId}.firebaseapp.com`,
+        projectId,
+        storageBucket: config.storageBucket.trim() || `${projectId}.firebasestorage.app`,
         messagingSenderId: config.messagingSenderId.trim() || undefined,
         appId: config.appId.trim(),
       },
       DYNAMIC_APP_NAME
     );
 
-    activeDb = firestore.getFirestore(activeApp);
+    const firestoreDatabaseId = resolveConfiguredDatabaseId(config);
+    const databaseLabel = firestoreDatabaseId;
+    activeDb = getFirestoreForDatabase(firestore, activeApp, firestoreDatabaseId);
+    activeDatabaseId = databaseLabel;
 
-    let anyReady = false;
-    const markReady = () => {
-      if (!anyReady) {
-        anyReady = true;
+    let settled = false;
+    const markConnected = () => {
+      if (!disposed && sessionId === syncSessionCounter) {
+        settled = true;
         callbacks.onStatus('connected');
       }
     };
-
-    const unsubWorkers = firestore.onSnapshot(
-      firestore.collection(activeDb, WORKERS_COLLECTION),
-      (snapshot) => {
-        const list: WorkerProfile[] = [];
-        snapshot.forEach((snap) => {
-          const mapped = mapWorkerDoc(snap.id, snap.data() as Record<string, unknown>);
-          if (mapped) list.push(mapped);
-        });
-        callbacks.onWorkers(list);
-        markReady();
-      },
-      (err) => {
-        callbacks.onStatus(
-          'error',
-          err.message || `Unable to sync ${WORKERS_COLLECTION} from Firestore.`
-        );
+    const markOfflineOrBlocked = (friendlyMessage: string) => {
+      if (!disposed && sessionId === syncSessionCounter && !settled) {
+        settled = true;
+        callbacks.onStatus('error', friendlyMessage);
       }
-    );
+    };
+
+    // Timeout guard so "Checking sahayak-andaman..." never gets stuck
+    const timeoutId = window.setTimeout(() => {
+      markOfflineOrBlocked(
+        formatFirestoreDiagnostic('timed out', projectId, databaseLabel)
+      );
+    }, 7500);
+
+    // Lightweight server read verification on sahayak_config & sahayak_reviews
+    void Promise.all([
+      firestore.getDocFromServer(firestore.doc(activeDb, CONFIG_COLLECTION, CONFIG_DOC_ID)),
+      firestore.getDocsFromServer(
+        firestore.query(firestore.collection(activeDb, REVIEWS_COLLECTION), firestore.limit(1))
+      ),
+    ])
+      .then(() => {
+        window.clearTimeout(timeoutId);
+        markConnected();
+      })
+      .catch((connErr: unknown) => {
+        window.clearTimeout(timeoutId);
+        if (disposed || sessionId !== syncSessionCounter) return;
+        const rawMsg = reportFirestoreError(
+          connErr,
+          OperationType.GET,
+          `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`,
+          'warn'
+        );
+        markOfflineOrBlocked(
+          formatFirestoreDiagnostic(rawMsg, projectId, databaseLabel)
+        );
+      });
+
+    const markReady = () => {
+      window.clearTimeout(timeoutId);
+      markConnected();
+    };
+
+    if (callbacks.onWorkers) {
+      const onWorkers = callbacks.onWorkers;
+      const unsubWorkers = firestore.onSnapshot(
+        firestore.query(firestore.collection(activeDb, WORKERS_COLLECTION), firestore.limit(250)),
+        (snapshot) => {
+          if (disposed || sessionId !== syncSessionCounter) return;
+          const list: WorkerProfile[] = [];
+          snapshot.forEach((snap) => {
+            const mapped = mapWorkerDoc(snap.id, snap.data() as Record<string, unknown>);
+            if (mapped) list.push(mapped);
+          });
+          onWorkers(list);
+          if (!snapshot.metadata.fromCache || list.length > 0) {
+            markReady();
+          }
+        },
+        (err) => {
+          if (disposed || sessionId !== syncSessionCounter) return;
+          reportFirestoreError(err, OperationType.LIST, WORKERS_COLLECTION, 'warn');
+        }
+      );
+      unsubscribers.push(unsubWorkers);
+    }
 
     const unsubReviews = firestore.onSnapshot(
-      firestore.collection(activeDb, REVIEWS_COLLECTION),
+      firestore.query(firestore.collection(activeDb, REVIEWS_COLLECTION), firestore.limit(250)),
       (snapshot) => {
+        if (disposed || sessionId !== syncSessionCounter) return;
         const list: CustomerReview[] = [];
         snapshot.forEach((snap) => {
           const mapped = mapReviewDoc(snap.id, snap.data() as Record<string, unknown>);
           if (mapped) list.push(mapped);
         });
         callbacks.onReviews(list);
-        markReady();
+        if (!snapshot.metadata.fromCache || list.length > 0) {
+          markReady();
+        }
       },
-      () => {
-        // Non-fatal if rules restrict single collection
+      (err) => {
+        if (disposed || sessionId !== syncSessionCounter) return;
+        const rawMsg = reportFirestoreError(err, OperationType.LIST, REVIEWS_COLLECTION, 'warn');
+        callbacks.onStatus(
+          'error',
+          rawMsg.includes('permission')
+            ? `Firestore rules for "${projectId}" are blocking sahayak_reviews. Local backup is active until rules are updated in Firebase Console.`
+            : `Local backup is active while waiting to reach sahayak_reviews in "${projectId}".`
+        );
       }
     );
+    unsubscribers.push(unsubReviews);
 
-    const unsubDonors = firestore.onSnapshot(
-      firestore.collection(activeDb, BLOOD_DONORS_COLLECTION),
-      (snapshot) => {
-        const list: BloodDonor[] = [];
-        snapshot.forEach((snap) => {
-          const mapped = mapBloodDonorDoc(snap.id, snap.data() as Record<string, unknown>);
-          if (mapped) list.push(mapped);
-        });
-        callbacks.onBloodDonors(list);
-        markReady();
-      },
-      () => {}
-    );
-
-    const unsubCategories = firestore.onSnapshot(
-      firestore.collection(activeDb, CATEGORIES_COLLECTION),
-      (snapshot) => {
-        const list: ServiceCategoryMeta[] = [];
-        let idx = 0;
-        snapshot.forEach((snap) => {
-          const mapped = mapCategoryDoc(snap.id, snap.data() as Record<string, unknown>, idx++);
-          if (mapped) list.push(mapped);
-        });
-        if (list.length > 0) {
-          callbacks.onCategories(list.sort((a, b) => a.orderIndex - b.orderIndex));
+    if (callbacks.onBloodDonors) {
+      const onBloodDonors = callbacks.onBloodDonors;
+      const unsubDonors = firestore.onSnapshot(
+        firestore.query(
+          firestore.collection(activeDb, BLOOD_DONORS_COLLECTION),
+          firestore.limit(250)
+        ),
+        (snapshot) => {
+          if (disposed || sessionId !== syncSessionCounter) return;
+          const list: BloodDonor[] = [];
+          snapshot.forEach((snap) => {
+            const mapped = mapBloodDonorDoc(snap.id, snap.data() as Record<string, unknown>);
+            if (mapped) list.push(mapped);
+          });
+          onBloodDonors(list);
+          if (!snapshot.metadata.fromCache || list.length > 0) {
+            markReady();
+          }
+        },
+        (err) => {
+          if (disposed || sessionId !== syncSessionCounter) return;
+          reportFirestoreError(err, OperationType.LIST, BLOOD_DONORS_COLLECTION, 'warn');
         }
-        markReady();
-      },
-      () => {}
-    );
+      );
+      unsubscribers.push(unsubDonors);
+    }
+
+    if (callbacks.onCategories) {
+      const onCategories = callbacks.onCategories;
+      const unsubCategories = firestore.onSnapshot(
+        firestore.query(
+          firestore.collection(activeDb, CATEGORIES_COLLECTION),
+          firestore.limit(100)
+        ),
+        (snapshot) => {
+          if (disposed || sessionId !== syncSessionCounter) return;
+          const list: ServiceCategoryMeta[] = [];
+          let idx = 0;
+          snapshot.forEach((snap) => {
+            const mapped = mapCategoryDoc(snap.id, snap.data() as Record<string, unknown>, idx++);
+            if (mapped) list.push(mapped);
+          });
+          if (list.length > 0) {
+            onCategories(list.sort((a, b) => a.orderIndex - b.orderIndex));
+          }
+          if (!snapshot.metadata.fromCache || list.length > 0) {
+            markReady();
+          }
+        },
+        (err) => {
+          if (disposed || sessionId !== syncSessionCounter) return;
+          reportFirestoreError(err, OperationType.LIST, CATEGORIES_COLLECTION, 'warn');
+        }
+      );
+      unsubscribers.push(unsubCategories);
+    }
 
     const unsubConfig = firestore.onSnapshot(
       firestore.doc(activeDb, CONFIG_COLLECTION, CONFIG_DOC_ID),
       (snap) => {
+        if (disposed || sessionId !== syncSessionCounter) return;
         if (snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
           callbacks.onCloudConfig({
             liveAppUrl: typeof data.liveAppUrl === 'string' ? data.liveAppUrl : undefined,
             apkDownloadUrl:
               typeof data.apkDownloadUrl === 'string' ? data.apkDownloadUrl : undefined,
+            appVersionLabel:
+              typeof data.appVersionLabel === 'string' ? data.appVersionLabel : undefined,
             apkFileName:
               typeof data.apkFileName === 'string' ? data.apkFileName : undefined,
             apkFileSizeBytes:
@@ -441,19 +648,39 @@ export async function startFirebaseSync(
                 : undefined,
           });
         }
-        markReady();
+        if (!snap.metadata.fromCache || snap.exists()) {
+          markReady();
+        }
       },
-      () => {}
+      (err) => {
+        if (disposed || sessionId !== syncSessionCounter) return;
+        const rawMsg = reportFirestoreError(
+          err,
+          OperationType.GET,
+          `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`,
+          'warn'
+        );
+        callbacks.onStatus(
+          'error',
+          rawMsg.includes('permission')
+            ? `Firestore rules for "${projectId}" need read/write access on sahayak_config. Local backup is active right now.`
+            : `Local backup is active while connecting to sahayak_config in "${projectId}".`
+        );
+      }
     );
-
-    unsubscribers.push(unsubWorkers, unsubReviews, unsubDonors, unsubCategories, unsubConfig);
+    unsubscribers.push(unsubConfig);
 
     return () => {
+      disposed = true;
+      window.clearTimeout(timeoutId);
       unsubscribers.forEach((fn) => fn());
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Invalid Firebase configuration.';
-    callbacks.onStatus('error', msg);
+    if (disposed || sessionId !== syncSessionCounter) {
+      return () => {};
+    }
+    const msg = reportFirestoreError(err, OperationType.GET, CONFIG_COLLECTION, 'warn');
+    callbacks.onStatus('error', msg || 'Invalid Firebase configuration.');
     return () => {};
   }
 }
@@ -545,8 +772,11 @@ export async function pushConfigToFirebase(settings: OwnerSettings): Promise<boo
     await firestore.setDoc(
       firestore.doc(activeDb, CONFIG_COLLECTION, CONFIG_DOC_ID),
       {
+        ownerName: SAHAYAK_OWNER_NAME,
+        regionName: SAHAYAK_REGION_NAME,
         liveAppUrl: settings.liveAppUrl,
         apkDownloadUrl: settings.apkDownloadUrl,
+        appVersionLabel: settings.appVersionLabel || '',
         apkFileName: settings.apkFileName || '',
         apkFileSizeBytes: settings.apkFileSizeBytes || 0,
         apkUploadedAt: settings.apkUploadedAt || '',
@@ -558,8 +788,113 @@ export async function pushConfigToFirebase(settings: OwnerSettings): Promise<boo
       { merge: true }
     );
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.WRITE, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`, 'warn');
     return false;
+  }
+}
+
+export async function verifyAndSyncConfigToFirebase(
+  settings: OwnerSettings
+): Promise<{ synced: boolean; error?: string }> {
+  const cfg = settings.firebaseConfig;
+  if (!cfg || !cfg.apiKey.trim() || !cfg.projectId.trim() || !cfg.appId.trim()) {
+    return {
+      synced: false,
+      error: 'Firebase Web Config is not configured yet.',
+    };
+  }
+
+  const projectId = cfg.projectId.trim() || SAHAYAK_PROJECT_ID;
+  const firestoreDatabaseId = resolveConfiguredDatabaseId(cfg);
+  const databaseLabel = firestoreDatabaseId;
+
+  try {
+    const { app, firestore } = await loadFirebaseModules();
+
+    let targetDb = activeDb;
+    let tempApp: FirebaseApp | null = null;
+    const activeProjectAndDbMatch =
+      activeApp?.options?.projectId === projectId &&
+      activeApp?.options?.apiKey === cfg.apiKey.trim() &&
+      activeApp?.options?.appId === cfg.appId.trim() &&
+      activeDatabaseId === databaseLabel;
+
+    if (!targetDb || !activeProjectAndDbMatch) {
+      const verifyAppName = `sahayak-verify-${Date.now()}`;
+      tempApp = app.initializeApp(
+        {
+          apiKey: cfg.apiKey.trim(),
+          authDomain: cfg.authDomain.trim() || `${projectId}.firebaseapp.com`,
+          projectId,
+          storageBucket: cfg.storageBucket.trim() || `${projectId}.firebasestorage.app`,
+          messagingSenderId: cfg.messagingSenderId.trim() || undefined,
+          appId: cfg.appId.trim(),
+        },
+        verifyAppName
+      );
+      targetDb = getFirestoreForDatabase(firestore, tempApp, firestoreDatabaseId);
+    }
+
+    const writeAndReadPromise = (async () => {
+      await firestore.setDoc(
+        firestore.doc(targetDb, CONFIG_COLLECTION, CONFIG_DOC_ID),
+        {
+          ownerName: SAHAYAK_OWNER_NAME,
+          regionName: SAHAYAK_REGION_NAME,
+          liveAppUrl: settings.liveAppUrl,
+          apkDownloadUrl: settings.apkDownloadUrl,
+          appVersionLabel: settings.appVersionLabel || '',
+          apkFileName: settings.apkFileName || '',
+          apkFileSizeBytes: settings.apkFileSizeBytes || 0,
+          apkUploadedAt: settings.apkUploadedAt || '',
+          apkSourceType: settings.apkSourceType || 'builtin',
+          ownerPin: settings.ownerPin,
+          branding: settings.branding || DEFAULT_BRANDING,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      await Promise.all([
+        firestore.getDocFromServer(
+          firestore.doc(targetDb, CONFIG_COLLECTION, CONFIG_DOC_ID)
+        ),
+        firestore.getDocsFromServer(
+          firestore.query(firestore.collection(targetDb, REVIEWS_COLLECTION), firestore.limit(1))
+        ),
+      ]);
+    })();
+
+    let timeoutHandle: number | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = window.setTimeout(
+        () => reject(new Error('timed out')),
+        7500
+      );
+    });
+
+    try {
+      await Promise.race([writeAndReadPromise, timeoutPromise]);
+    } finally {
+      if (timeoutHandle !== undefined) {
+        window.clearTimeout(timeoutHandle);
+      }
+      if (tempApp) {
+        await app.deleteApp(tempApp).catch(() => {});
+      }
+    }
+    return { synced: true };
+  } catch (err) {
+    const rawMsg = reportFirestoreError(
+      err,
+      OperationType.WRITE,
+      `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`,
+      'warn'
+    );
+    return {
+      synced: false,
+      error: formatFirestoreDiagnostic(rawMsg, projectId, databaseLabel),
+    };
   }
 }
 
@@ -588,7 +923,8 @@ export async function pushWorkerToFirebase(
       updatedAt: new Date().toISOString(),
     });
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.CREATE, WORKERS_COLLECTION);
     return false;
   }
 }
@@ -605,7 +941,8 @@ export async function updateWorkerInFirebase(
       updatedAt: new Date().toISOString(),
     });
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.UPDATE, `${WORKERS_COLLECTION}/${docId}`);
     return false;
   }
 }
@@ -616,7 +953,8 @@ export async function deleteWorkerFromFirebase(docId: string): Promise<boolean> 
     const { firestore } = await loadFirebaseModules();
     await firestore.deleteDoc(firestore.doc(activeDb, WORKERS_COLLECTION, docId));
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.DELETE, `${WORKERS_COLLECTION}/${docId}`);
     return false;
   }
 }
@@ -629,16 +967,20 @@ export async function pushReviewToFirebase(
     const { firestore } = await loadFirebaseModules();
     await firestore.addDoc(firestore.collection(activeDb, REVIEWS_COLLECTION), {
       customerName: review.customerName,
-      serviceCategory: review.serviceCategory,
+      area: review.area || 'Sri Vijaya Puram',
+      serviceCategory: review.serviceCategory || 'Sahayak App',
       workerId: review.workerId || '',
       rating: review.rating,
       reviewText: review.reviewText,
       date: review.date,
+      approved: review.approved !== false,
       pinned: Boolean(review.pinned),
       orderIndex: typeof review.orderIndex === 'number' ? review.orderIndex : 0,
+      regionName: SAHAYAK_REGION_NAME,
     });
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.CREATE, REVIEWS_COLLECTION, 'warn');
     return false;
   }
 }
@@ -652,7 +994,8 @@ export async function updateReviewInFirebase(
     const { firestore } = await loadFirebaseModules();
     await firestore.updateDoc(firestore.doc(activeDb, REVIEWS_COLLECTION, docId), updates);
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.UPDATE, `${REVIEWS_COLLECTION}/${docId}`);
     return false;
   }
 }
@@ -663,7 +1006,8 @@ export async function deleteReviewFromFirebase(docId: string): Promise<boolean> 
     const { firestore } = await loadFirebaseModules();
     await firestore.deleteDoc(firestore.doc(activeDb, REVIEWS_COLLECTION, docId));
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.DELETE, `${REVIEWS_COLLECTION}/${docId}`);
     return false;
   }
 }
@@ -687,7 +1031,8 @@ export async function pushBloodDonorToFirebase(
       updatedAt: new Date().toISOString(),
     });
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.CREATE, BLOOD_DONORS_COLLECTION);
     return false;
   }
 }
@@ -704,7 +1049,8 @@ export async function updateBloodDonorInFirebase(
       updatedAt: new Date().toISOString(),
     });
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.UPDATE, `${BLOOD_DONORS_COLLECTION}/${docId}`);
     return false;
   }
 }
@@ -715,7 +1061,8 @@ export async function deleteBloodDonorFromFirebase(docId: string): Promise<boole
     const { firestore } = await loadFirebaseModules();
     await firestore.deleteDoc(firestore.doc(activeDb, BLOOD_DONORS_COLLECTION, docId));
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.DELETE, `${BLOOD_DONORS_COLLECTION}/${docId}`);
     return false;
   }
 }
@@ -740,7 +1087,8 @@ export async function syncCategoriesToFirebase(
       )
     );
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.WRITE, CATEGORIES_COLLECTION);
     return false;
   }
 }
@@ -751,7 +1099,8 @@ export async function deleteCategoryFromFirebase(catId: string): Promise<boolean
     const { firestore } = await loadFirebaseModules();
     await firestore.deleteDoc(firestore.doc(activeDb, CATEGORIES_COLLECTION, catId));
     return true;
-  } catch {
+  } catch (err) {
+    reportFirestoreError(err, OperationType.DELETE, `${CATEGORIES_COLLECTION}/${catId}`);
     return false;
   }
 }
@@ -763,6 +1112,12 @@ export function parseFirebaseConfigSnippet(raw: string): Partial<FirebaseConfigI
   try {
     const obj = JSON.parse(trimmed) as Record<string, unknown>;
     if (obj && typeof obj === 'object') {
+      const dbId =
+        typeof obj.firestoreDatabaseId === 'string'
+          ? obj.firestoreDatabaseId
+          : typeof obj.databaseId === 'string'
+          ? obj.databaseId
+          : '';
       return {
         apiKey: typeof obj.apiKey === 'string' ? obj.apiKey : '',
         authDomain: typeof obj.authDomain === 'string' ? obj.authDomain : '',
@@ -770,6 +1125,8 @@ export function parseFirebaseConfigSnippet(raw: string): Partial<FirebaseConfigI
         storageBucket: typeof obj.storageBucket === 'string' ? obj.storageBucket : '',
         messagingSenderId: typeof obj.messagingSenderId === 'string' ? obj.messagingSenderId : '',
         appId: typeof obj.appId === 'string' ? obj.appId : '',
+        databaseId: dbId,
+        firestoreDatabaseId: dbId,
       };
     }
   } catch {
@@ -787,6 +1144,7 @@ export function parseFirebaseConfigSnippet(raw: string): Partial<FirebaseConfigI
   const appId = extractField('appId');
   if (!apiKey && !projectId && !appId) return null;
 
+  const extractedDbId = extractField('firestoreDatabaseId') || extractField('databaseId');
   return {
     apiKey,
     authDomain: extractField('authDomain'),
@@ -794,5 +1152,7 @@ export function parseFirebaseConfigSnippet(raw: string): Partial<FirebaseConfigI
     storageBucket: extractField('storageBucket'),
     messagingSenderId: extractField('messagingSenderId'),
     appId,
+    databaseId: extractedDbId,
+    firestoreDatabaseId: extractedDbId,
   };
 }

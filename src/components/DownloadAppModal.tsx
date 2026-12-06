@@ -12,9 +12,9 @@ import {
 import { DownloadModalContext, OwnerSettings } from '../types';
 import {
   APK_DOWNLOAD_FILENAME,
+  isCrossOriginUrl,
   resolveApkDownloadUrl,
   sanitizeExternalUrl,
-  triggerDirectApkDownload,
 } from '../lib/storage';
 
 interface DownloadAppModalProps {
@@ -52,8 +52,9 @@ export const DownloadAppModal: React.FC<DownloadAppModalProps> = ({
     ? `${window.location.origin}${resolvedApkUrl}`
     : resolvedApkUrl;
 
-  const handleTryDownloadAgain = () => {
-    triggerDirectApkDownload(resolvedApkUrl, APK_DOWNLOAD_FILENAME);
+  const isExternalApk = isCrossOriginUrl(resolvedApkUrl);
+
+  const handleDownloadClicked = () => {
     setRetrying(true);
     window.setTimeout(() => setRetrying(false), 1800);
   };
@@ -135,7 +136,7 @@ export const DownloadAppModal: React.FC<DownloadAppModalProps> = ({
               <p className="mt-1 text-xs text-[#A8C2B8]">
                 {isWebAppIntent
                   ? 'You can also install the Android APK below for quick access on your phone.'
-                  : 'Follow the 2 easy steps below once the download finishes.'}
+                  : `${settings.appVersionLabel || 'v1.0 • 26.4 MB • Android'} · Follow the 2 easy steps below once the download finishes.`}
               </p>
             </div>
           </div>
@@ -172,9 +173,12 @@ export const DownloadAppModal: React.FC<DownloadAppModalProps> = ({
           {/* Actions + Android QR Code */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center pt-1">
             <div className="sm:col-span-7 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={handleTryDownloadAgain}
+              <a
+                href={resolvedApkUrl}
+                target={isExternalApk ? '_blank' : undefined}
+                download={isExternalApk ? undefined : APK_DOWNLOAD_FILENAME}
+                rel="noopener noreferrer"
+                onClick={handleDownloadClicked}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#F5F3EE] hover:bg-white text-[#0F1419] font-display font-semibold text-sm transition-colors cursor-pointer"
               >
                 {retrying ? (
@@ -188,7 +192,7 @@ export const DownloadAppModal: React.FC<DownloadAppModalProps> = ({
                     <span>Try Download Again</span>
                   </>
                 )}
-              </button>
+              </a>
 
               {safeLiveUrl && (
                 <a

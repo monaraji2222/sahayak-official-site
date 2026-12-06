@@ -60,11 +60,13 @@ export interface WorkerProfile {
 export interface CustomerReview {
   id: string;
   customerName: string;
+  area?: string;
   serviceCategory: string;
   workerId?: string;
   rating: number;
   reviewText: string;
   date: string;
+  approved?: boolean;
   pinned?: boolean;
   orderIndex?: number;
   source: 'local' | 'firebase';
@@ -104,11 +106,14 @@ export interface FirebaseConfigInput {
   storageBucket: string;
   messagingSenderId: string;
   appId: string;
+  databaseId?: string;
+  firestoreDatabaseId?: string;
 }
 
 export interface OwnerSettings {
   liveAppUrl: string;
   apkDownloadUrl: string;
+  appVersionLabel: string;
   apkFileName?: string;
   apkFileSizeBytes?: number;
   apkUploadedAt?: string;

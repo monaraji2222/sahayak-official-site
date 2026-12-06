@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "WorkerProfile": {
+      "title": "WorkerProfile",
+      "description": "ID-verified or pending service worker registered on Sahayak for the Andaman & Nicobar Islands.",
+      "type": "object",
+      "properties": {
+        "workerId": { "type": "string", "maxLength": 32, "description": "Unique Sahayak worker code (e.g., SHY-101) or PENDING." },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "experience": { "type": "string", "maxLength": 80 },
+        "rateAmount": { "type": "number" },
+        "rateUnit": { "type": "string", "enum": ["hr", "day"] },
+        "photoUrl": { "type": "string", "maxLength": 2048 },
+        "location": { "type": "string", "maxLength": 160 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "verified", "blocked"] },
+        "verified": { "type": "boolean" },
+        "kycIdType": { "type": "string", "enum": ["Aadhaar Card", "Driving License", "PAN Card", "Election Card", "Island Card"] },
+        "kycFrontUrl": { "type": "string", "maxLength": 2048 },
+        "kycBackUrl": { "type": "string", "maxLength": 2048 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "category", "status", "verified"]
+    },
+    "BloodDonor": {
+      "title": "BloodDonor",
+      "description": "Voluntary emergency blood donor serving households and hospitals across the Andaman & Nicobar Islands.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "bloodGroup": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"] },
+        "gender": { "type": "string", "enum": ["Male", "Female"] },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "maxLength": 15 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "lastDonationDate": { "type": "string", "maxLength": 32 },
+        "neverDonated": { "type": "boolean" },
+        "isAvailable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "bloodGroup", "gender", "mobile", "area", "isAvailable"]
+    },
+    "CustomerReview": {
+      "title": "CustomerReview",
+      "description": "Verified customer review displayed on the Sahayak official website and mobile app.",
+      "type": "object",
+      "properties": {
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "serviceCategory": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "workerId": { "type": "string", "maxLength": 32 },
+        "rating": { "type": "number" },
+        "reviewText": { "type": "string", "minLength": 4, "maxLength": 1200 },
+        "date": { "type": "string", "maxLength": 32 },
+        "pinned": { "type": "boolean" },
+        "orderIndex": { "type": "number" }
+      },
+      "required": ["customerName", "serviceCategory", "rating", "reviewText", "date"]
+    },
+    "ServiceCategoryMeta": {
+      "title": "ServiceCategoryMeta",
+      "description": "Dynamic service category shown in search pills and worker filters across the Sahayak platform.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shortSummary": { "type": "string", "maxLength": 240 },
+        "keywords": { "type": "array" },
+        "iconKey": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "orderIndex": { "type": "number" }
+      },
+      "required": ["name", "iconKey", "active", "orderIndex"]
+    },
+    "MasterSettings": {
+      "title": "MasterSettings",
+      "description": "Shared download URLs, branding, and metadata for Sahayak (Owner: Mohan Prakash, Region: Andaman & Nicobar Islands).",
+      "type": "object",
+      "properties": {
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "regionName": { "type": "string", "maxLength": 80 },
+        "liveAppUrl": { "type": "string", "maxLength": 2048 },
+        "apkDownloadUrl": { "type": "string", "maxLength": 2048 },
+        "apkFileName": { "type": "string", "maxLength": 180 },
+        "apkFileSizeBytes": { "type": "number" },
+        "apkUploadedAt": { "type": "string", "format": "date-time" },
+        "apkSourceType": { "type": "string", "enum": ["builtin", "firebase-storage", "custom-url"] },
+        "ownerPin": { "type": "string", "pattern": "^[0-9]{6}$", "maxLength": 6 },
+        "branding": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["apkDownloadUrl"]
+    }
+  },
+  "firestore": {
+    "/sahayak_workers/{workerDocId}": {
+      "schema": { "$ref": "#/entities/WorkerProfile" },
+      "description": "Shared live directory of Sahayak workers (verified, pending KYC, and blocked) across Andaman & Nicobar Islands."
+    },
+    "/sahayak_blood_donors/{donorDocId}": {
+      "schema": { "$ref": "#/entities/BloodDonor" },
+      "description": "Voluntary emergency Free Blood donors synced live between the Sahayak App and Website."
+    },
+    "/sahayak_reviews/{reviewDocId}": {
+      "schema": { "$ref": "#/entities/CustomerReview" },
+      "description": "Customer reviews synced live between the Sahayak App and Website."
+    },
+    "/sahayak_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ServiceCategoryMeta" },
+      "description": "Service categories managed by Owner Mohan Prakash and synced live across app and website."
+    },
+    "/sahayak_config/master_settings": {
+      "schema": { "$ref": "#/entities/MasterSettings" },
+      "description": "Master app download links, branding, and sync settings for Sahayak — Andaman & Nicobar Islands."
+    }
+  }
+}

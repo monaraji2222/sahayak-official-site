@@ -1,9 +1,10 @@
 import React from 'react';
-import { MessageSquareHeart, Pin, Star } from 'lucide-react';
+import { Download, MessageSquareHeart, Pin, Star } from 'lucide-react';
 import { CustomerReview } from '../types';
 
 interface ReviewsSectionProps {
   reviews: CustomerReview[];
+  onDownloadClick?: () => void;
 }
 
 function formatDisplayDate(rawDate: string): string {
@@ -16,9 +17,9 @@ function formatDisplayDate(rawDate: string): string {
   });
 }
 
-export const ReviewsSection: React.FC<ReviewsSectionProps> = ({ reviews }) => {
+export const ReviewsSection: React.FC<ReviewsSectionProps> = ({ reviews, onDownloadClick }) => {
   const eligibleReviews = [...reviews]
-    .filter((r) => r.rating >= 4)
+    .filter((r) => r.approved !== false && r.rating >= 4)
     .sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) {
         return a.pinned ? -1 : 1;
@@ -32,18 +33,21 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({ reviews }) => {
     });
 
   return (
-    <section id="reviews" className="py-16 sm:py-20 scroll-mt-24">
+    <section
+      id="reviews"
+      className="py-16 sm:py-24 border-b border-white/[0.06] scroll-mt-24"
+    >
       <div className="max-w-5xl mx-auto px-4 sm:px-6">
-        <div className="text-center max-w-2xl mx-auto mb-10">
-          <p className="text-xs font-semibold tracking-[0.06em] text-[#5EC2B1] uppercase">
-            Verified Household Feedback
+        <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-12">
+          <p className="text-xs font-semibold tracking-[0.08em] text-[#5EC2B1] uppercase">
+            Verified Customer Reviews
           </p>
-          <h2 className="mt-2 font-display text-2xl sm:text-3xl font-bold text-[#F5F3EE] tracking-tight">
-            Happy Customers Across Andaman &amp; Nicobar Islands
+          <h2 className="mt-2.5 font-display text-2xl sm:text-3xl font-bold text-[#F5F3EE] tracking-tight [text-wrap:balance]">
+            Happy Customer Feedback
           </h2>
-          <p className="mt-2 text-sm sm:text-base text-[#A8B6C4]">
-            Real 4★ and 5★ dated reviews submitted by families and businesses after completed
-            Sahayak bookings.
+          <p className="mt-2.5 text-sm sm:text-base text-[#A8B6C4] leading-relaxed">
+            Genuine 4★ and 5★ reviews synced live from completed bookings on the Sahayak Android
+            App across the Andaman &amp; Nicobar Islands.
           </p>
         </div>
 
@@ -53,12 +57,25 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({ reviews }) => {
               <MessageSquareHeart className="h-6 w-6" aria-hidden="true" />
             </div>
             <h3 className="mt-4 font-display text-lg sm:text-xl font-bold text-[#F5F3EE]">
-              No Customer Reviews Published Yet
+              Be Among the First to Share Feedback
             </h3>
             <p className="mt-2 text-sm text-[#A8B6C4] max-w-md mx-auto leading-relaxed">
-              We publish only genuine 4★ and 5★ customer reviews from completed bookings in the
-              Andaman &amp; Nicobar Islands.
+              We never display placeholder or fake testimonials. Download the Sahayak Android App,
+              complete a service booking in the Andaman &amp; Nicobar Islands, and share your
+              verified review directly from the app.
             </p>
+            {onDownloadClick && (
+              <div className="mt-6">
+                <button
+                  type="button"
+                  onClick={onDownloadClick}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] rounded-xl bg-[#0F1419] hover:bg-[#1E2731] border border-[#5EC2B1]/35 hover:border-[#5EC2B1]/65 text-[#F5F3EE] font-display font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  <Download className="h-4 w-4 text-[#5EC2B1]" aria-hidden="true" />
+                  <span>Download Sahayak App</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -107,7 +124,9 @@ export const ReviewsSection: React.FC<ReviewsSectionProps> = ({ reviews }) => {
                     {review.customerName}
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#8E9CA9]">
-                    <span className="text-[#5EC2B1] font-medium">{review.serviceCategory}</span>
+                    <span className="text-[#5EC2B1] font-medium">
+                      {review.area || review.serviceCategory}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <time dateTime={review.date} className="tabular-nums">
                       {formatDisplayDate(review.date)}

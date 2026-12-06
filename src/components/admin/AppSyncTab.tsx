@@ -1,28 +1,32 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
   Copy,
   Database,
   Download,
   ExternalLink,
   HardDrive,
+  Info,
   RefreshCw,
   RotateCcw,
   Save,
   Smartphone,
+  Tag,
   Unplug,
-  Upload,
 } from 'lucide-react';
+import { parseFirebaseConfigSnippet } from '../../lib/firebaseSync';
 import {
-  APK_STORAGE_PATH,
-  parseFirebaseConfigSnippet,
-  uploadApkToFirebaseStorage,
-} from '../../lib/firebaseSync';
-import {
-  DEFAULT_APK_PATH,
-  formatFileSizeMb,
+  DEFAULT_APP_VERSION_LABEL,
+  DEFAULT_FIRESTORE_DATABASE_ID,
+  DEFAULT_GITHUB_APK_URL,
+  getEnvFirebaseConfig,
   normalizeApkDownloadUrl,
+  resolveApkDownloadUrl,
+  SAHAYAK_FIREBASE_PROJECT_ID,
   sanitizeExternalUrl,
 } from '../../lib/storage';
 import { FirebaseConfigInput, FirebaseSyncStatus, OwnerSettings } from '../../types';
@@ -31,207 +35,207 @@ interface AppSyncTabProps {
   settings: OwnerSettings;
   firebaseStatus: FirebaseSyncStatus;
   firebaseError: string;
-  onSaveSettings: (next: OwnerSettings) => Promise<void>;
+  onSaveSettings: (
+    next: OwnerSettings
+  ) => Promise<{ cloudSynced: boolean; error?: string }>;
+  onRetrySync: () => void;
   onTestDownloadModal: () => void;
   onToast: (message: string) => void;
 }
-
-const SYNCED_COLLECTIONS = [
-  'sahayak_workers',
-  'sahayak_blood_donors',
-  'sahayak_reviews',
-  'sahayak_categories',
-  'sahayak_config',
-];
 
 export const AppSyncTab: React.FC<AppSyncTabProps> = ({
   settings,
   firebaseStatus,
   firebaseError,
   onSaveSettings,
+  onRetrySync,
   onTestDownloadModal,
   onToast,
 }) => {
-  const [apkDownloadUrl, setApkDownloadUrl] = useState(
-    settings.apkDownloadUrl || DEFAULT_APK_PATH
+  const [apkDownloadUrl, setApkDownloadUrl] = useState(() =>
+    resolveApkDownloadUrl(settings.apkDownloadUrl)
   );
-  const [liveAppUrl, setLiveAppUrl] = useState(settings.liveAppUrl);
+  const [appVersionLabel, setAppVersionLabel] = useState(
+    settings.appVersionLabel || DEFAULT_APP_VERSION_LABEL
+  );
+  const [liveAppUrl, setLiveAppUrl] = useState(settings.liveAppUrl || '');
 
+  const [showFirebaseConfigForm, setShowFirebaseConfigForm] = useState(
+    !settings.firebaseConfig
+  );
   const [rawSnippet, setRawSnippet] = useState('');
   const [fbApiKey, setFbApiKey] = useState(settings.firebaseConfig?.apiKey || '');
-  const [fbAuthDomain, setFbAuthDomain] = useState(settings.firebaseConfig?.authDomain || '');
-  const [fbProjectId, setFbProjectId] = useState(settings.firebaseConfig?.projectId || '');
+  const [fbAuthDomain, setFbAuthDomain] = useState(
+    settings.firebaseConfig?.authDomain || `${SAHAYAK_FIREBASE_PROJECT_ID}.firebaseapp.com`
+  );
+  const [fbProjectId, setFbProjectId] = useState(
+    settings.firebaseConfig?.projectId || SAHAYAK_FIREBASE_PROJECT_ID
+  );
   const [fbStorageBucket, setFbStorageBucket] = useState(
-    settings.firebaseConfig?.storageBucket || ''
+    settings.firebaseConfig?.storageBucket || `${SAHAYAK_FIREBASE_PROJECT_ID}.firebasestorage.app`
   );
   const [fbMessagingSenderId, setFbMessagingSenderId] = useState(
     settings.firebaseConfig?.messagingSenderId || ''
   );
   const [fbAppId, setFbAppId] = useState(settings.firebaseConfig?.appId || '');
-  const [formError, setFormError] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [fbDatabaseId, setFbDatabaseId] = useState(
+    settings.firebaseConfig?.firestoreDatabaseId ||
+      settings.firebaseConfig?.databaseId ||
+      DEFAULT_FIRESTORE_DATABASE_ID
+  );
 
-  // Direct APK File Uploader State
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [isDraggingApk, setIsDraggingApk] = useState(false);
-  const [uploadingApk, setUploadingApk] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadingFileMeta, setUploadingFileMeta] = useState<{
-    name: string;
-    sizeBytes: number;
+  const [apkInlineError, setApkInlineError] = useState('');
+  const [webAppInlineError, setWebAppInlineError] = useState('');
+  const [firebaseFormError, setFirebaseFormError] = useState('');
+  const [savedNotice, setSavedNotice] = useState('');
+  const [firebaseSaveFeedback, setFirebaseSaveFeedback] = useState<{
+    tone: 'synced' | 'local';
+    text: string;
   } | null>(null);
-  const [localFolderHelper, setLocalFolderHelper] = useState<{
-    selectedFileName: string;
-    sizeBytes: number;
-  } | null>(null);
-  const [copiedApkName, setCopiedApkName] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [savingApk, setSavingApk] = useState(false);
+  const [savingFirebase, setSavingFirebase] = useState(false);
+
+  const envFirebaseConfigured = Boolean(getEnvFirebaseConfig());
 
   useEffect(() => {
-    setApkDownloadUrl(settings.apkDownloadUrl || DEFAULT_APK_PATH);
-    setLiveAppUrl(settings.liveAppUrl);
+    setApkDownloadUrl(resolveApkDownloadUrl(settings.apkDownloadUrl));
+    setAppVersionLabel(settings.appVersionLabel || DEFAULT_APP_VERSION_LABEL);
+    setLiveAppUrl(settings.liveAppUrl || '');
+    setApkInlineError('');
+    setWebAppInlineError('');
     setFbApiKey(settings.firebaseConfig?.apiKey || '');
-    setFbAuthDomain(settings.firebaseConfig?.authDomain || '');
-    setFbProjectId(settings.firebaseConfig?.projectId || '');
-    setFbStorageBucket(settings.firebaseConfig?.storageBucket || '');
+    setFbAuthDomain(
+      settings.firebaseConfig?.authDomain || `${SAHAYAK_FIREBASE_PROJECT_ID}.firebaseapp.com`
+    );
+    setFbProjectId(settings.firebaseConfig?.projectId || SAHAYAK_FIREBASE_PROJECT_ID);
+    setFbStorageBucket(
+      settings.firebaseConfig?.storageBucket || `${SAHAYAK_FIREBASE_PROJECT_ID}.firebasestorage.app`
+    );
     setFbMessagingSenderId(settings.firebaseConfig?.messagingSenderId || '');
     setFbAppId(settings.firebaseConfig?.appId || '');
+    setFbDatabaseId(
+      settings.firebaseConfig?.firestoreDatabaseId ||
+        settings.firebaseConfig?.databaseId ||
+        DEFAULT_FIRESTORE_DATABASE_ID
+    );
   }, [settings]);
 
-  const getActiveStorageConfig = (): FirebaseConfigInput | null => {
-    const apiKey = fbApiKey.trim() || settings.firebaseConfig?.apiKey?.trim() || '';
-    const projectId = fbProjectId.trim() || settings.firebaseConfig?.projectId?.trim() || '';
-    const appId = fbAppId.trim() || settings.firebaseConfig?.appId?.trim() || '';
-    const storageBucket =
-      fbStorageBucket.trim() || settings.firebaseConfig?.storageBucket?.trim() || '';
+  const effectiveApkUrl = resolveApkDownloadUrl(settings.apkDownloadUrl);
+  const isDefaultGithubApk = effectiveApkUrl === DEFAULT_GITHUB_APK_URL;
+  const activeProjectId = settings.firebaseConfig?.projectId || SAHAYAK_FIREBASE_PROJECT_ID;
+  const activeDatabaseId =
+    settings.firebaseConfig?.firestoreDatabaseId ||
+    settings.firebaseConfig?.databaseId ||
+    DEFAULT_FIRESTORE_DATABASE_ID;
 
-    if (!apiKey || !projectId || !appId || !storageBucket) {
+  const handleCopyActiveLink = async () => {
+    const linkToCopy = apkDownloadUrl.trim() || effectiveApkUrl;
+    try {
+      await navigator.clipboard.writeText(linkToCopy);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+      onToast('APK download link copied to clipboard.');
+    } catch {
+      onToast('Copy not supported in this browser—select the URL directly.');
+    }
+  };
+
+  const buildValidatedDownloadFields = () => {
+    setApkInlineError('');
+    setWebAppInlineError('');
+
+    const trimmedApkInput = apkDownloadUrl.trim();
+    const apkResult = trimmedApkInput
+      ? normalizeApkDownloadUrl(trimmedApkInput)
+      : { url: DEFAULT_GITHUB_APK_URL, convertedFromDrive: false };
+
+    if (trimmedApkInput && !apkResult.url) {
+      setApkInlineError(
+        'That does not look like a complete link. Enter a full https:// URL (such as your GitHub Release .apk or Google Drive link) or /sahayak.apk.'
+      );
       return null;
     }
 
+    const cleanedLive = liveAppUrl.trim() ? sanitizeExternalUrl(liveAppUrl) : '';
+    if (liveAppUrl.trim() && !cleanedLive) {
+      setWebAppInlineError('Please enter a valid https:// URL for the optional Web App link.');
+      return null;
+    }
+
+    const finalApkUrl = apkResult.url || DEFAULT_GITHUB_APK_URL;
+    const finalVersionLabel = appVersionLabel.trim() || DEFAULT_APP_VERSION_LABEL;
+    const nextSourceType: OwnerSettings['apkSourceType'] =
+      finalApkUrl === DEFAULT_GITHUB_APK_URL
+        ? 'builtin'
+        : finalApkUrl.includes('firebasestorage.googleapis.com')
+        ? 'firebase-storage'
+        : 'custom-url';
+
     return {
-      apiKey,
-      authDomain:
-        fbAuthDomain.trim() ||
-        settings.firebaseConfig?.authDomain?.trim() ||
-        `${projectId}.firebaseapp.com`,
-      projectId,
-      storageBucket,
-      messagingSenderId:
-        fbMessagingSenderId.trim() || settings.firebaseConfig?.messagingSenderId?.trim() || '',
-      appId,
+      finalApkUrl,
+      finalVersionLabel,
+      cleanedLive,
+      nextSourceType,
+      convertedFromDrive: apkResult.convertedFromDrive,
     };
   };
 
-  const hasFirebaseStorage = Boolean(getActiveStorageConfig());
+  const handleSaveDownloadSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavedNotice('');
 
-  const handleCopyStandardApkName = async () => {
+    const validated = buildValidatedDownloadFields();
+    if (!validated) return;
+
+    setSavingApk(true);
     try {
-      await navigator.clipboard.writeText('sahayak.apk');
-      setCopiedApkName(true);
-      setTimeout(() => setCopiedApkName(false), 2200);
-      onToast('Copied filename: sahayak.apk');
-    } catch {
-      onToast('Rename your file to sahayak.apk inside public/');
-    }
-  };
-
-  const handleApkFileSelected = async (file: File | null | undefined) => {
-    if (!file) return;
-    setFormError('');
-
-    const isApk =
-      file.name.toLowerCase().endsWith('.apk') ||
-      file.type === 'application/vnd.android.package-archive';
-
-    if (!isApk) {
-      setFormError('Please select a valid Android .apk file (ending in .apk).');
-      return;
-    }
-
-    const storageConfig = getActiveStorageConfig();
-
-    // Case A: Firebase Storage is NOT yet configured -> switch to built-in /sahayak.apk & show helper card
-    if (!storageConfig) {
-      setLocalFolderHelper({
-        selectedFileName: file.name,
-        sizeBytes: file.size,
-      });
-      setApkDownloadUrl(DEFAULT_APK_PATH);
-
-      await onSaveSettings({
+      setApkDownloadUrl(validated.finalApkUrl);
+      setAppVersionLabel(validated.finalVersionLabel);
+      const syncResult = await onSaveSettings({
         ...settings,
-        apkDownloadUrl: DEFAULT_APK_PATH,
-        apkFileName: file.name,
-        apkFileSizeBytes: file.size,
-        apkUploadedAt: new Date().toISOString(),
-        apkSourceType: 'builtin',
+        apkDownloadUrl: validated.finalApkUrl,
+        appVersionLabel: validated.finalVersionLabel,
+        liveAppUrl: validated.cleanedLive,
+        apkSourceType: validated.nextSourceType,
       });
 
-      onToast('Active path set to /sahayak.apk — place sahayak.apk in public/ before deploying.');
-      return;
-    }
-
-    // Case B: Firebase Storage IS configured -> upload directly to sahayak-releases/sahayak.apk
-    setLocalFolderHelper(null);
-    setUploadingApk(true);
-    setUploadProgress(0);
-    setUploadingFileMeta({ name: file.name, sizeBytes: file.size });
-
-    try {
-      const directDownloadUrl = await uploadApkToFirebaseStorage(
-        file,
-        storageConfig,
-        (pct) => setUploadProgress(pct)
+      const notice = validated.convertedFromDrive
+        ? 'APK link & version label saved to sahayak_config (Google Drive link auto-converted).'
+        : 'APK link & version label saved to sahayak_config';
+      setSavedNotice(notice);
+      onToast(
+        syncResult.cloudSynced
+          ? 'APK link & version label saved to sahayak_config'
+          : notice
       );
-
-      setApkDownloadUrl(directDownloadUrl);
-      await onSaveSettings({
-        ...settings,
-        apkDownloadUrl: directDownloadUrl,
-        apkFileName: file.name,
-        apkFileSizeBytes: file.size,
-        apkUploadedAt: new Date().toISOString(),
-        apkSourceType: 'firebase-storage',
-        firebaseConfig: storageConfig,
-      });
-
-      onToast(`Uploaded ${file.name} (${formatFileSizeMb(file.size)}) to Firebase Storage.`);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Failed to upload .apk to Firebase Storage. Verify Storage rules or use public/sahayak.apk.';
-      setFormError(msg);
-      setLocalFolderHelper({
-        selectedFileName: file.name,
-        sizeBytes: file.size,
-      });
     } finally {
-      setUploadingApk(false);
+      setSavingApk(false);
     }
   };
 
-  const handleResetToBuiltinApk = async () => {
-    setFormError('');
-    setLocalFolderHelper(null);
-    setApkDownloadUrl(DEFAULT_APK_PATH);
+  const handleResetToDefaultApk = async () => {
+    setApkInlineError('');
+    setWebAppInlineError('');
+    setSavedNotice('');
+    setApkDownloadUrl(DEFAULT_GITHUB_APK_URL);
     await onSaveSettings({
       ...settings,
-      apkDownloadUrl: DEFAULT_APK_PATH,
-      apkFileName: undefined,
-      apkFileSizeBytes: undefined,
-      apkUploadedAt: undefined,
+      apkDownloadUrl: DEFAULT_GITHUB_APK_URL,
       apkSourceType: 'builtin',
     });
-    onToast('Active download reset to built-in /sahayak.apk (Direct Download Ready).');
+    const notice = 'APK link & version label saved to sahayak_config';
+    setSavedNotice(notice);
+    onToast(notice);
   };
 
   const handleExtractSnippet = () => {
-    setFormError('');
+    setFirebaseFormError('');
+    setFirebaseSaveFeedback(null);
     const parsed = parseFirebaseConfigSnippet(rawSnippet);
     if (!parsed) {
-      setFormError(
-        'Could not detect Firebase config keys in the pasted snippet. Paste the JSON or JS firebaseConfig object.'
+      setFirebaseFormError(
+        'Could not detect Firebase keys in the pasted snippet. Paste the firebaseConfig JSON or JS object.'
       );
       return;
     }
@@ -241,613 +245,668 @@ export const AppSyncTab: React.FC<AppSyncTabProps> = ({
     if (parsed.storageBucket) setFbStorageBucket(parsed.storageBucket);
     if (parsed.messagingSenderId) setFbMessagingSenderId(parsed.messagingSenderId);
     if (parsed.appId) setFbAppId(parsed.appId);
-    onToast('Firebase config fields extracted. Click Save App & Sync Settings to connect.');
+    const extractedDbId = (parsed.firestoreDatabaseId || parsed.databaseId || '').trim();
+    if (extractedDbId) setFbDatabaseId(extractedDbId);
+    onToast('Firebase config fields extracted. Click Save App & Sync Settings.');
   };
 
-  const handleSaveAll = async (e: React.FormEvent) => {
+  const handleSaveAppAndSyncSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError('');
+    setFirebaseFormError('');
+    setFirebaseSaveFeedback(null);
 
-    const cleanedLive = liveAppUrl.trim() ? sanitizeExternalUrl(liveAppUrl) : '';
-    const trimmedApkInput = apkDownloadUrl.trim();
-    const apkResult = trimmedApkInput
-      ? normalizeApkDownloadUrl(trimmedApkInput)
-      : { url: DEFAULT_APK_PATH, convertedFromDrive: false };
+    const validated = buildValidatedDownloadFields();
+    if (!validated) return;
 
-    if (liveAppUrl.trim() && !cleanedLive) {
-      setFormError('Please enter a valid https:// URL for Sahayak Live Web App URL.');
-      return;
-    }
-    if (trimmedApkInput && !apkResult.url) {
-      setFormError(
-        'Please enter a valid /sahayak.apk path or direct https:// APK download URL.'
-      );
-      return;
-    }
-
-    const finalApkUrl = apkResult.url || DEFAULT_APK_PATH;
-    const nextApkSourceType: OwnerSettings['apkSourceType'] =
-      finalApkUrl === DEFAULT_APK_PATH
-        ? 'builtin'
-        : finalApkUrl.includes('firebasestorage.googleapis.com')
-        ? 'firebase-storage'
-        : 'custom-url';
-
-    // Auto-extract pasted firebaseConfig snippet if fields are still empty
     let nextApiKey = fbApiKey.trim();
     let nextAuthDomain = fbAuthDomain.trim();
-    let nextProjectId = fbProjectId.trim();
+    let nextProjectId = fbProjectId.trim() || SAHAYAK_FIREBASE_PROJECT_ID;
     let nextStorageBucket = fbStorageBucket.trim();
     let nextMessagingSenderId = fbMessagingSenderId.trim();
     let nextAppId = fbAppId.trim();
+    let nextDatabaseId = fbDatabaseId.trim();
 
-    if (rawSnippet.trim() && (!nextApiKey || !nextProjectId || !nextAppId)) {
+    if (rawSnippet.trim() && (!nextApiKey || !nextAppId)) {
       const parsed = parseFirebaseConfigSnippet(rawSnippet);
       if (parsed) {
         nextApiKey = nextApiKey || parsed.apiKey || '';
-        nextAuthDomain = nextAuthDomain || parsed.authDomain || '';
-        nextProjectId = nextProjectId || parsed.projectId || '';
-        nextStorageBucket = nextStorageBucket || parsed.storageBucket || '';
-        nextMessagingSenderId = nextMessagingSenderId || parsed.messagingSenderId || '';
+        nextAuthDomain = parsed.authDomain || nextAuthDomain;
+        nextProjectId = parsed.projectId || nextProjectId;
+        nextStorageBucket = parsed.storageBucket || nextStorageBucket;
+        nextMessagingSenderId = parsed.messagingSenderId || nextMessagingSenderId;
         nextAppId = nextAppId || parsed.appId || '';
+        const parsedDbId = (parsed.firestoreDatabaseId || parsed.databaseId || '').trim();
+        if (parsedDbId && (!nextDatabaseId || nextDatabaseId === '(default)')) {
+          nextDatabaseId = parsedDbId;
+        }
         setFbApiKey(nextApiKey);
         setFbAuthDomain(nextAuthDomain);
         setFbProjectId(nextProjectId);
         setFbStorageBucket(nextStorageBucket);
         setFbMessagingSenderId(nextMessagingSenderId);
         setFbAppId(nextAppId);
+        if (nextDatabaseId) setFbDatabaseId(nextDatabaseId);
       }
     }
 
-    const anyFirebaseField = Boolean(nextApiKey || nextProjectId || nextAppId);
-    let nextFirebaseConfig: FirebaseConfigInput | null = null;
-
-    if (anyFirebaseField) {
-      if (!nextApiKey || !nextProjectId || !nextAppId) {
-        setFormError(
-          'API Key, Project ID, and App ID are required to enable Firebase Firestore Sync.'
-        );
-        return;
-      }
-      nextFirebaseConfig = {
-        apiKey: nextApiKey,
-        authDomain: nextAuthDomain || `${nextProjectId}.firebaseapp.com`,
-        projectId: nextProjectId,
-        storageBucket: nextStorageBucket,
-        messagingSenderId: nextMessagingSenderId,
-        appId: nextAppId,
-      };
+    if (!nextApiKey || !nextProjectId || !nextAppId) {
+      setFirebaseFormError(
+        'API Key, Project ID (sahayak-andaman), and App ID are required to sync with Firestore.'
+      );
+      return;
     }
 
-    setSaving(true);
+    const normalizedDbId = nextDatabaseId || DEFAULT_FIRESTORE_DATABASE_ID;
+
+    const nextFirebaseConfig: FirebaseConfigInput = {
+      apiKey: nextApiKey,
+      authDomain: nextAuthDomain || `${nextProjectId}.firebaseapp.com`,
+      projectId: nextProjectId,
+      storageBucket: nextStorageBucket || `${nextProjectId}.firebasestorage.app`,
+      messagingSenderId: nextMessagingSenderId,
+      appId: nextAppId,
+      databaseId: normalizedDbId,
+      firestoreDatabaseId: normalizedDbId,
+    };
+
+    setSavingFirebase(true);
     try {
-      setApkDownloadUrl(finalApkUrl);
-      await onSaveSettings({
+      setApkDownloadUrl(validated.finalApkUrl);
+      setAppVersionLabel(validated.finalVersionLabel);
+      setFbDatabaseId(normalizedDbId);
+
+      const syncResult = await onSaveSettings({
         ...settings,
-        apkDownloadUrl: finalApkUrl,
-        apkSourceType: nextApkSourceType,
-        apkFileName:
-          nextApkSourceType === 'custom-url' && finalApkUrl !== settings.apkDownloadUrl
-            ? undefined
-            : settings.apkFileName,
-        apkFileSizeBytes:
-          nextApkSourceType === 'custom-url' && finalApkUrl !== settings.apkDownloadUrl
-            ? undefined
-            : settings.apkFileSizeBytes,
-        liveAppUrl: cleanedLive,
+        apkDownloadUrl: validated.finalApkUrl,
+        appVersionLabel: validated.finalVersionLabel,
+        liveAppUrl: validated.cleanedLive,
+        apkSourceType: validated.nextSourceType,
         firebaseConfig: nextFirebaseConfig,
       });
-      onToast(
-        apkResult.convertedFromDrive
-          ? 'Settings saved. Tip: Upload your .apk directly above to avoid Google Drive warning screens.'
-          : 'App Download & Firebase Sync settings saved successfully.'
-      );
+
+      if (syncResult.cloudSynced) {
+        const msg = `Connected to ${nextProjectId} · Synced (${normalizedDbId})`;
+        setFirebaseSaveFeedback({ tone: 'synced', text: msg });
+        onToast(`Synced with ${nextProjectId}`);
+      } else {
+        const msg =
+          syncResult.error ||
+          'Saved locally — check Firestore rules/database to enable cloud sync';
+        setFirebaseSaveFeedback({ tone: 'local', text: msg });
+        onToast('Saved locally — check Firestore rules/database to enable cloud sync');
+      }
     } finally {
-      setSaving(false);
+      setSavingFirebase(false);
     }
   };
 
   const handleDisconnectFirebase = async () => {
     setFbApiKey('');
-    setFbAuthDomain('');
-    setFbProjectId('');
-    setFbStorageBucket('');
+    setFbAuthDomain(`${SAHAYAK_FIREBASE_PROJECT_ID}.firebaseapp.com`);
+    setFbProjectId(SAHAYAK_FIREBASE_PROJECT_ID);
+    setFbStorageBucket(`${SAHAYAK_FIREBASE_PROJECT_ID}.firebasestorage.app`);
     setFbMessagingSenderId('');
     setFbAppId('');
+    setFbDatabaseId(DEFAULT_FIRESTORE_DATABASE_ID);
     setRawSnippet('');
+    setFirebaseSaveFeedback(null);
     await onSaveSettings({
       ...settings,
       firebaseConfig: null,
     });
-    onToast('Disconnected Firebase Cloud Sync. Switched to Local Mode.');
+    onToast('Switched to Local Backup mode.');
   };
 
-  // Compute Active APK Status Badge label
-  const effectiveApkUrl = (settings.apkDownloadUrl || DEFAULT_APK_PATH).trim() || DEFAULT_APK_PATH;
-  const isBuiltinApk = effectiveApkUrl === DEFAULT_APK_PATH;
-  const isFirebaseUploadedApk =
-    !isBuiltinApk &&
-    (settings.apkSourceType === 'firebase-storage' ||
-      effectiveApkUrl.includes('firebasestorage.googleapis.com'));
-  const formattedApkSize = formatFileSizeMb(settings.apkFileSizeBytes);
-
-  const activeApkSourceLabel = isFirebaseUploadedApk
-    ? `Hosted APK (Firebase Storage · ${settings.apkFileName || 'sahayak.apk'}${
-        formattedApkSize ? ` · ${formattedApkSize}` : ''
-      })`
-    : isBuiltinApk
-    ? `Local/Hosted APK (/sahayak.apk${
-        settings.apkFileName && formattedApkSize
-          ? ` · ${settings.apkFileName} (${formattedApkSize})`
-          : ' · Default'
-      })`
-    : `Custom Hosted APK URL${formattedApkSize ? ` (${formattedApkSize})` : ''}`;
-
   return (
-    <form onSubmit={handleSaveAll} className="space-y-6">
+    <div className="space-y-6">
       <div>
         <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F3EE]">
-          App Download &amp; Cloud Sync
+          App Download &amp; Sync
         </h2>
         <p className="mt-1 text-sm text-[#9AA8B6]">
-          Upload your Android <span className="font-mono text-[#5EC2B1]">.apk</span> for instant
-          zero-warning downloads and connect Firebase Firestore across the Sahayak App and Website
-          for Andaman &amp; Nicobar Islands.
+          Manage the live Android <code className="font-mono text-[#5EC2B1]">.apk</code> link,
+          public version badge, and unified{' '}
+          <code className="font-mono text-[#5EC2B1]">sahayak-andaman</code> database sync for the
+          Andaman &amp; Nicobar Islands.
         </p>
       </div>
 
-      {formError && (
-        <div
-          role="alert"
-          className="rounded-[12px] bg-rose-500/12 border border-rose-500/30 px-4 py-3 text-sm text-rose-200"
-        >
-          {formError}
-        </div>
-      )}
-
-      {/* Card 1: Sahayak App Download Links & Direct APK Uploader */}
-      <div className="sahayak-card p-5 sm:p-6 space-y-5">
+      {/* Card 1: Android APK Download & Version Label */}
+      <form
+        onSubmit={handleSaveDownloadSettings}
+        noValidate
+        className="sahayak-card p-5 sm:p-6 space-y-5"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Download className="h-5 w-5 text-[#5EC2B1] shrink-0" aria-hidden="true" />
-            <h3 className="font-display text-base font-bold text-[#F5F3EE]">
-              Sahayak App Download Links
-            </h3>
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <Download className="h-5 w-5 text-[#5EC2B1] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <h3 className="font-display text-base font-bold text-[#F5F3EE]">
+                Android APK Download &amp; Version Label
+              </h3>
+              <p className="text-xs text-[#8E9CA9] mt-0.5">
+                Synced to <code className="font-mono text-[#5EC2B1]">sahayak_config</code> and
+                applied to every Download button on the website.
+              </p>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {!isBuiltinApk && (
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isDefaultGithubApk && (
               <button
                 type="button"
-                onClick={handleResetToBuiltinApk}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#0F1419] border border-white/[0.1] hover:border-[#5EC2B1]/45 text-xs font-medium text-[#CBD5E1] cursor-pointer transition-colors"
+                onClick={handleResetToDefaultApk}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#0F1419] border border-white/[0.1] hover:border-[#5EC2B1]/45 text-xs font-medium text-[#CBD5E1] cursor-pointer transition-colors"
               >
-                <RotateCcw className="h-3.5 w-3.5 text-[#5EC2B1] shrink-0" />
-                <span>Use Built-in /sahayak.apk</span>
+                <RotateCcw className="h-3.5 w-3.5 text-[#5EC2B1] shrink-0" aria-hidden="true" />
+                <span>Default Release APK</span>
               </button>
             )}
             <button
               type="button"
               onClick={onTestDownloadModal}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0F1419] border border-white/[0.12] hover:border-[#5EC2B1]/50 text-xs sm:text-sm font-medium text-[#D6E0EA] cursor-pointer transition-colors"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#0F1419] border border-white/[0.14] hover:border-[#5EC2B1]/55 text-xs sm:text-sm font-semibold text-[#F5F3EE] cursor-pointer transition-colors"
             >
-              <ExternalLink className="h-3.5 w-3.5 text-[#5EC2B1] shrink-0" />
+              <ExternalLink className="h-3.5 w-3.5 text-[#5EC2B1] shrink-0" aria-hidden="true" />
               <span>Test Download Flow</span>
             </button>
           </div>
         </div>
 
-        {/* Active APK Source Status Indicator */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-[12px] bg-[#10B981]/10 border border-[#10B981]/25 px-4 py-3">
-          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-            <CheckCircle2 className="h-4 w-4 text-[#10B981] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-[#D6F5E8] break-words">
-                Active Source: {activeApkSourceLabel}
-              </p>
-              <p className="text-[11px] font-mono text-[#9EDBC5] truncate max-w-full">
-                {effectiveApkUrl}
-              </p>
-            </div>
+        {/* Clean Active APK Download Path Status Box */}
+        <div className="rounded-xl bg-[#0F1419] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs font-semibold text-[#10B981] inline-flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Active APK Download Path</span>
+            </p>
+            <p className="font-mono text-xs text-[#D6E0EA] break-all leading-relaxed">
+              {effectiveApkUrl}
+            </p>
           </div>
-          <span className="font-mono text-[11px] text-[#5EC2B1] shrink-0">
-            File: Sahayak-Andaman.apk
-          </span>
+          <div className="shrink-0 sm:text-right sm:pl-4 sm:border-l sm:border-white/[0.08] pt-2.5 sm:pt-0 border-t sm:border-t-0 border-white/[0.06]">
+            <p className="text-[11px] uppercase tracking-[0.05em] text-[#7E8D9C]">
+              Website Version Label
+            </p>
+            <p className="mt-0.5 text-xs sm:text-sm font-semibold text-[#5EC2B1] whitespace-nowrap">
+              {settings.appVersionLabel || DEFAULT_APP_VERSION_LABEL}
+            </p>
+          </div>
         </div>
 
-        {/* Direct Android .apk Drag-and-Drop / File Picker Uploader */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-xs font-semibold text-[#D6E0EA]">
-              Upload Android <code className="font-mono text-[#5EC2B1]">.apk</code> File
-            </span>
-            <span className="text-[11px] text-[#8E9CA9]">
-              {hasFirebaseStorage
-                ? `Uploads directly to Firebase Storage (${APK_STORAGE_PATH})`
-                : 'Firebase Storage optional — auto-routes to public/sahayak.apk'}
-            </span>
-          </div>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".apk,application/vnd.android.package-archive"
-            className="hidden"
-            onChange={(e) => {
-              const selected = e.target.files?.[0];
-              void handleApkFileSelected(selected);
-              e.target.value = '';
-            }}
-          />
-
-          <div
-            role="button"
-            tabIndex={0}
-            aria-label="Upload Android APK file"
-            onClick={() => {
-              if (!uploadingApk) fileInputRef.current?.click();
-            }}
-            onKeyDown={(e) => {
-              if ((e.key === 'Enter' || e.key === ' ') && !uploadingApk) {
-                e.preventDefault();
-                fileInputRef.current?.click();
-              }
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!uploadingApk) setIsDraggingApk(true);
-            }}
-            onDragLeave={(e) => {
-              e.preventDefault();
-              setIsDraggingApk(false);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDraggingApk(false);
-              if (uploadingApk) return;
-              const dropped = e.dataTransfer.files?.[0];
-              void handleApkFileSelected(dropped);
-            }}
-            className={`rounded-[14px] border-2 border-dashed p-5 sm:p-6 text-center transition-colors cursor-pointer ${
-              isDraggingApk
-                ? 'border-[#5EC2B1] bg-[#5EC2B1]/10'
-                : 'border-white/[0.14] hover:border-[#5EC2B1]/60 bg-[#0F1419]'
-            } ${uploadingApk ? 'pointer-events-none opacity-85' : ''}`}
-          >
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#5EC2B1]/12 border border-[#5EC2B1]/25 text-[#5EC2B1]">
-              {uploadingApk ? (
-                <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Upload className="h-5 w-5" aria-hidden="true" />
-              )}
-            </div>
-
-            <p className="mt-3 font-display text-sm sm:text-base font-bold text-[#F5F3EE]">
-              {uploadingApk
-                ? `Uploading ${uploadingFileMeta?.name || 'sahayak.apk'}...`
-                : 'Upload Android .apk File'}
-            </p>
-            <p className="mt-1 text-xs text-[#9AA8B6] max-w-md mx-auto">
-              Drag &amp; drop your built <code className="font-mono text-[#5EC2B1]">.apk</code>{' '}
-              here, or tap below to browse from your computer or phone. Visitors download instantly
-              with zero Google Drive warning screens.
-            </p>
-
-            {/* Live Upload Progress Bar (0% - 100%) */}
-            {uploadingApk ? (
-              <div className="mt-4 max-w-md mx-auto space-y-2 text-left">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#CBD5E1] truncate pr-2">
-                    {uploadingFileMeta?.name}
-                    {uploadingFileMeta?.sizeBytes
-                      ? ` (${formatFileSizeMb(uploadingFileMeta.sizeBytes)})`
-                      : ''}
-                  </span>
-                  <span className="font-mono font-bold text-[#5EC2B1] tabular-nums shrink-0">
-                    {uploadProgress}%
-                  </span>
-                </div>
-                <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#5EC2B1] transition-all duration-200"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-                <p className="text-[11px] text-[#8E9CA9]">
-                  Uploading to Firebase Storage path{' '}
-                  <code className="font-mono text-[#5EC2B1]">{APK_STORAGE_PATH}</code>...
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 flex justify-center">
-                <span className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#F5F3EE] hover:bg-white text-[#0F1419] font-display font-bold text-xs sm:text-sm transition-colors">
-                  <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Choose .apk File</span>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Local Public Folder Helper Card when Firebase Storage is not enabled */}
-          {localFolderHelper && (
-            <div className="rounded-[12px] bg-[#0F1419] border border-[#5EC2B1]/35 p-4 space-y-3">
-              <div className="flex items-start gap-3">
-                <HardDrive className="h-5 w-5 text-[#5EC2B1] shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-sm font-bold text-[#F5F3EE]">
-                    Firebase Storage Not Enabled — Ready for Direct{' '}
-                    <code className="font-mono text-[#5EC2B1]">/sahayak.apk</code> Hosting
-                  </p>
-                  <p className="text-xs text-[#C5D1DD]">
-                    Selected file:{' '}
-                    <strong className="text-[#F5F3EE]">{localFolderHelper.selectedFileName}</strong>{' '}
-                    <span className="font-mono text-[#5EC2B1]">
-                      ({formatFileSizeMb(localFolderHelper.sizeBytes)})
-                    </span>
-                    . Your website&apos;s active download path has been automatically set to{' '}
-                    <code className="font-mono text-[#5EC2B1]">/sahayak.apk</code>.
-                  </p>
-                  <p className="text-xs text-[#9AA8B6]">
-                    Rename your file to{' '}
-                    <code className="font-mono text-[#F5F3EE]">sahayak.apk</code> and place it
-                    inside your project&apos;s{' '}
-                    <code className="font-mono text-[#5EC2B1]">public/</code> folder (
-                    <code className="font-mono text-[#5EC2B1]">public/sahayak.apk</code>) before
-                    pushing to GitHub / Vercel for 100% instant downloads.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCopyStandardApkName}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#5EC2B1] hover:bg-[#70D0BF] text-[#0F1419] font-display font-bold text-xs sm:text-sm cursor-pointer transition-colors"
-                >
-                  {copiedApkName ? (
-                    <>
-                      <Check className="h-4 w-4 shrink-0" />
-                      <span>Copied: sahayak.apk</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4 shrink-0" />
-                      <span>Copy File Name (sahayak.apk)</span>
-                    </>
-                  )}
-                </button>
-                <span className="text-[11px] text-[#8E9CA9]">
-                  Or add your Firebase Storage Bucket below to upload straight from this dashboard.
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Android APK Download URL & Optional Live Web App URL Inputs */}
-        <div className="grid grid-cols-1 gap-5 pt-1">
+        {/* Direct APK Download URL Input + Save Link & Copy Link */}
+        <div className="space-y-4">
           <div>
             <label
               htmlFor="admin-apk-url"
               className="block text-xs font-semibold text-[#D6E0EA] mb-1.5"
             >
-              Android APK Download URL
+              Direct APK Download URL
             </label>
-            <input
-              id="admin-apk-url"
-              type="text"
-              value={apkDownloadUrl}
-              onChange={(e) => setApkDownloadUrl(e.target.value)}
-              placeholder="/sahayak.apk or https://your-host.com/sahayak.apk"
-              className="w-full rounded-[11px] bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 text-sm text-[#F5F3EE] placeholder:text-[#667584]"
-            />
-            <p className="mt-1.5 text-xs text-[#8E9CA9]">
-              Accepts a relative path like <span className="font-mono text-[#5EC2B1]">/sahayak.apk</span>{' '}
-              or a direct <span className="font-mono text-[#5EC2B1]">https://</span> download URL.
-              Leave empty to default to <span className="font-mono text-[#5EC2B1]">/sahayak.apk</span>.
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <input
+                id="admin-apk-url"
+                type="text"
+                value={apkDownloadUrl}
+                onChange={(e) => {
+                  setApkDownloadUrl(e.target.value);
+                  if (apkInlineError) setApkInlineError('');
+                  if (savedNotice) setSavedNotice('');
+                }}
+                placeholder={DEFAULT_GITHUB_APK_URL}
+                className="flex-1 min-w-0 rounded-xl bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 min-h-[46px] text-sm text-[#F5F3EE] placeholder:text-[#667584]"
+              />
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  disabled={savingApk}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#5EC2B1] hover:bg-[#70D0BF] disabled:opacity-60 text-[#0F1419] font-display font-bold text-sm whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{savingApk ? 'Saving...' : 'Save Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyActiveLink}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-3 min-h-[46px] rounded-xl bg-[#0F1419] border border-white/[0.14] hover:border-[#5EC2B1]/55 text-[#F5F3EE] font-display font-semibold text-sm whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="h-4 w-4 text-[#10B981] shrink-0" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4 text-[#5EC2B1] shrink-0" aria-hidden="true" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {apkInlineError && (
+              <p
+                role="alert"
+                className="mt-2 text-xs text-amber-200 bg-amber-400/10 border border-amber-400/25 rounded-xl px-3.5 py-2.5"
+              >
+                {apkInlineError}
+              </p>
+            )}
+
+            <p className="mt-1.5 text-xs text-[#8E9CA9] leading-relaxed">
+              Accepts GitHub Releases <code className="font-mono text-[#5EC2B1]">.apk</code> links,
+              direct <code className="font-mono text-[#5EC2B1]">https://</code> URLs, Google Drive
+              share links (auto-converted on Save), or{' '}
+              <code className="font-mono text-[#5EC2B1]">/sahayak.apk</code>.
             </p>
           </div>
 
-          <div>
-            <label
-              htmlFor="admin-live-url"
-              className="block text-xs font-semibold text-[#D6E0EA] mb-1.5"
+          {/* Balanced 2-Column Grid: App Version & Size Label + Optional Web App URL */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/[0.06]">
+            <div className="min-w-0">
+              <label
+                htmlFor="admin-version-label"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[#D6E0EA] mb-1.5"
+              >
+                <Tag className="h-3.5 w-3.5 text-[#5EC2B1] shrink-0" aria-hidden="true" />
+                <span>App Version &amp; Size Label</span>
+              </label>
+              <input
+                id="admin-version-label"
+                type="text"
+                value={appVersionLabel}
+                onChange={(e) => {
+                  setAppVersionLabel(e.target.value);
+                  if (savedNotice) setSavedNotice('');
+                }}
+                placeholder="v1.0 • 26.4 MB • Android"
+                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 min-h-[46px] text-sm text-[#F5F3EE] placeholder:text-[#667584]"
+              />
+              <p className="mt-1.5 text-xs text-[#8E9CA9] leading-relaxed">
+                Displayed cleanly beneath the Download Sahayak App button on the landing page.
+              </p>
+            </div>
+
+            <div className="min-w-0">
+              <label
+                htmlFor="admin-live-url"
+                className="flex items-center gap-1.5 text-xs font-semibold text-[#D6E0EA] mb-1.5"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-[#5EC2B1] shrink-0" aria-hidden="true" />
+                <span>Optional Web App URL</span>
+              </label>
+              <input
+                id="admin-live-url"
+                type="text"
+                value={liveAppUrl}
+                onChange={(e) => {
+                  setLiveAppUrl(e.target.value);
+                  if (webAppInlineError) setWebAppInlineError('');
+                  if (savedNotice) setSavedNotice('');
+                }}
+                placeholder="Leave blank for Android APK only"
+                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 min-h-[46px] text-sm text-[#F5F3EE] placeholder:text-[#667584]"
+              />
+              {webAppInlineError ? (
+                <p role="alert" className="mt-1.5 text-xs text-amber-200">
+                  {webAppInlineError}
+                </p>
+              ) : (
+                <p className="mt-1.5 text-xs text-[#8E9CA9] leading-relaxed">
+                  Optional. If provided, shows a secondary Open Web App button in the bottom banner.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {savedNotice && (
+            <p
+              role="status"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981]"
             >
-              Sahayak Live Web App URL (Optional)
-            </label>
-            <input
-              id="admin-live-url"
-              type="url"
-              value={liveAppUrl}
-              onChange={(e) => setLiveAppUrl(e.target.value)}
-              placeholder="https://your-sahayak-app.web.app"
-              className="w-full rounded-[11px] bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 text-sm text-[#F5F3EE] placeholder:text-[#667584]"
-            />
-            <p className="mt-1.5 text-xs text-[#8E9CA9]">
-              Used by the secondary <strong>Open Web App</strong> button in the centered download
-              banner.
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{savedNotice}</span>
             </p>
-          </div>
+          )}
         </div>
-      </div>
+      </form>
 
-      {/* Card 2: Firebase Firestore & Storage Cloud Sync */}
+      {/* Card 2: Unified Firebase Connection (sahayak-andaman) */}
       <div className="sahayak-card p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Database className="h-5 w-5 text-[#5EC2B1] shrink-0" aria-hidden="true" />
-            <div>
+            <div className="min-w-0">
               <h3 className="font-display text-base font-bold text-[#F5F3EE]">
-                Firebase Firestore &amp; Storage Sync Setup
+                Firebase Connection ({activeProjectId})
               </h3>
               <p className="text-xs text-[#8E9CA9]">
-                Unified live sync and direct APK cloud hosting for the Sahayak App &amp; Website
+                Unified live sync with the mobile app for{' '}
+                <code className="font-mono text-[#5EC2B1]">sahayak_config</code> &amp;{' '}
+                <code className="font-mono text-[#5EC2B1]">sahayak_reviews</code>.
               </p>
             </div>
           </div>
 
-          <div className="text-xs font-semibold shrink-0">
-            {firebaseStatus === 'connected' && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/12 border border-[#10B981]/30 text-[#10B981]">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Cloud Synced</span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {firebaseStatus === 'connected' ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#10B981]/15 border border-[#10B981]/35 text-xs font-semibold text-[#34D399]">
+                <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Connected to {activeProjectId}</span>
+              </span>
+            ) : firebaseStatus === 'connecting' ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#5EC2B1]/15 border border-[#5EC2B1]/35 text-xs font-semibold text-[#5EC2B1]">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                <span>Checking {activeProjectId}...</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-400/12 border border-amber-400/25 text-xs font-semibold text-amber-200">
+                <HardDrive className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                <span>Local Backup Active</span>
               </span>
             )}
-            {firebaseStatus === 'connecting' && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5EC2B1]/12 border border-[#5EC2B1]/30 text-[#5EC2B1]">
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span>Connecting...</span>
-              </span>
-            )}
-            {firebaseStatus === 'error' && (
-              <span className="inline-flex items-center px-3 py-1 rounded-full bg-rose-500/12 border border-rose-500/30 text-rose-300">
-                Sync Error
-              </span>
-            )}
-            {firebaseStatus === 'idle' && (
-              <span className="inline-flex items-center px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.1] text-[#9AA8B6]">
-                Local Mode
-              </span>
-            )}
-          </div>
-        </div>
 
-        {/* Synced Collection List */}
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[#9AA8B6]">
-          <span>Synced collections:</span>
-          {SYNCED_COLLECTIONS.map((col, idx) => (
-            <React.Fragment key={col}>
-              <code className="font-mono text-[#5EC2B1]">{col}</code>
-              {idx < SYNCED_COLLECTIONS.length - 1 && <span aria-hidden="true">·</span>}
-            </React.Fragment>
-          ))}
-        </div>
-
-        {firebaseError && (
-          <div className="rounded-[11px] bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200">
-            {firebaseError}
-          </div>
-        )}
-
-        {/* Paste firebaseConfig Snippet */}
-        <div className="rounded-[12px] bg-[#0F1419] border border-white/[0.08] p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <label
-              htmlFor="admin-fb-snippet"
-              className="text-xs font-semibold text-[#5EC2B1]"
-            >
-              Paste firebaseConfig JSON / JavaScript Snippet
-            </label>
             <button
               type="button"
-              onClick={handleExtractSnippet}
-              className="px-4 py-2 min-h-[42px] rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs sm:text-sm font-semibold text-[#F5F3EE] cursor-pointer transition-colors"
+              disabled={firebaseStatus === 'connecting'}
+              onClick={() => {
+                setFirebaseSaveFeedback(null);
+                if (!settings.firebaseConfig) {
+                  setShowFirebaseConfigForm(true);
+                  onToast('Enter your sahayak-andaman Firebase config below to connect.');
+                  return;
+                }
+                onRetrySync();
+                onToast(`Checking ${activeProjectId}...`);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-xl bg-[#0F1419] border border-white/[0.14] hover:border-[#5EC2B1]/55 disabled:opacity-60 text-xs font-semibold text-[#F5F3EE] cursor-pointer transition-colors"
             >
-              Extract Fields
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-[#5EC2B1] shrink-0 ${
+                  firebaseStatus === 'connecting' ? 'animate-spin' : ''
+                }`}
+                aria-hidden="true"
+              />
+              <span>Retry Sync</span>
             </button>
           </div>
-          <textarea
-            id="admin-fb-snippet"
-            rows={4}
-            value={rawSnippet}
-            onChange={(e) => setRawSnippet(e.target.value)}
-            placeholder={
-              'const firebaseConfig = {\n  apiKey: "...",\n  authDomain: "...",\n  projectId: "...",\n  storageBucket: "...",\n  appId: "..."\n};'
-            }
-            className="w-full rounded-[10px] bg-[#171E26] border border-white/[0.08] px-3.5 py-2.5 font-mono text-xs text-[#E4ECF2] placeholder:text-[#667584]"
-          />
         </div>
 
-        {/* Individual Config Fields */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">API Key</label>
-            <input
-              type="text"
-              value={fbApiKey}
-              onChange={(e) => setFbApiKey(e.target.value)}
-              placeholder="AIzaSy..."
-              className="w-full rounded-[10px] bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 font-mono text-xs text-[#F5F3EE]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">Project ID</label>
-            <input
-              type="text"
-              value={fbProjectId}
-              onChange={(e) => setFbProjectId(e.target.value)}
-              placeholder="sahayak-andaman"
-              className="w-full rounded-[10px] bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 font-mono text-xs text-[#F5F3EE]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">Auth Domain</label>
-            <input
-              type="text"
-              value={fbAuthDomain}
-              onChange={(e) => setFbAuthDomain(e.target.value)}
-              placeholder="sahayak-andaman.firebaseapp.com"
-              className="w-full rounded-[10px] bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 font-mono text-xs text-[#F5F3EE]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">App ID</label>
-            <input
-              type="text"
-              value={fbAppId}
-              onChange={(e) => setFbAppId(e.target.value)}
-              placeholder="1:1234567890:web:abcdef"
-              className="w-full rounded-[10px] bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 font-mono text-xs text-[#F5F3EE]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
-              Storage Bucket (for Direct APK Upload)
-            </label>
-            <input
-              type="text"
-              value={fbStorageBucket}
-              onChange={(e) => setFbStorageBucket(e.target.value)}
-              placeholder="sahayak-andaman.firebasestorage.app"
-              className="w-full rounded-[10px] bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 font-mono text-xs text-[#F5F3EE]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
-              Messaging Sender ID
-            </label>
-            <input
-              type="text"
-              value={fbMessagingSenderId}
-              onChange={(e) => setFbMessagingSenderId(e.target.value)}
-              placeholder="1234567890"
-              className="w-full rounded-[10px] bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 font-mono text-xs text-[#F5F3EE]"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Prominent Save Bar */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
-        <button
-          type="submit"
-          disabled={saving || uploadingApk}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#5EC2B1] hover:bg-[#70D0BF] disabled:opacity-60 text-[#0F1419] font-display font-bold text-sm cursor-pointer transition-colors min-h-[46px]"
+        {/* Live Status Explanation Banner */}
+        <div
+          className={`rounded-xl border p-4 flex items-start gap-3 ${
+            firebaseStatus === 'connected'
+              ? 'bg-[#10B981]/10 border-[#10B981]/30'
+              : firebaseStatus === 'connecting'
+              ? 'bg-[#5EC2B1]/10 border-[#5EC2B1]/30'
+              : 'bg-[#0F1419] border-white/[0.08]'
+          }`}
         >
-          <Save className="h-4 w-4 shrink-0" />
-          <span>{saving ? 'Saving Settings...' : 'Save App & Sync Settings'}</span>
-        </button>
+          {firebaseStatus === 'connected' ? (
+            <CheckCircle2
+              className="h-4 w-4 text-[#34D399] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+          ) : firebaseStatus === 'connecting' ? (
+            <RefreshCw
+              className="h-4 w-4 text-[#5EC2B1] animate-spin shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+          ) : (
+            <Info className="h-4 w-4 text-[#5EC2B1] shrink-0 mt-0.5" aria-hidden="true" />
+          )}
 
-        {settings.firebaseConfig && (
+          <div className="space-y-1 text-xs leading-relaxed text-[#C5D1DD] min-w-0">
+            {firebaseStatus === 'connected' ? (
+              <>
+                <p className="text-[#E6F9F1] font-medium">
+                  Live sync active between website and Sahayak Android app via{' '}
+                  <code className="font-mono text-[#5EC2B1]">{activeProjectId}</code>.
+                </p>
+                <p className="font-mono text-[11px] text-[#9EDBC5] break-all">
+                  Active Database ID: {activeDatabaseId}
+                </p>
+              </>
+            ) : firebaseStatus === 'connecting' ? (
+              <p className="text-[#E2F6F2] font-medium break-words">
+                Checking <code className="font-mono text-[#5EC2B1]">{activeProjectId}</code>{' '}
+                Firestore database <code className="font-mono text-[#5EC2B1]">{activeDatabaseId}</code>{' '}
+                (<code className="font-mono">sahayak_config</code> &amp;{' '}
+                <code className="font-mono">sahayak_reviews</code>)...
+              </p>
+            ) : (
+              <>
+                <p className="text-[#F5F3EE] font-medium">
+                  Local Backup Active — all changes are safely saved on this device.
+                </p>
+                <p className="text-[#9AA8B6] break-words">
+                  {firebaseError
+                    ? firebaseError
+                    : `To enable live cloud sync between your website and the Sahayak Android app, paste your ${activeProjectId} Firebase Web Config below and ensure Cloud Firestore + security rules are enabled in Firebase Console, then click Retry Sync.`}
+                </p>
+                {settings.firebaseConfig && (
+                  <p className="font-mono text-[11px] text-[#7E8D9C] break-all">
+                    Configured Database ID: {activeDatabaseId}
+                  </p>
+                )}
+              </>
+            )}
+
+            {envFirebaseConfigured && (
+              <p className="text-[#5EC2B1] font-mono text-[11px] pt-0.5">
+                Environment config active for {SAHAYAK_FIREBASE_PROJECT_ID}.
+              </p>
+            )}
+          </div>
+        </div>
+
+        {firebaseSaveFeedback && (
+          <p
+            role="status"
+            className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+              firebaseSaveFeedback.tone === 'synced' ? 'text-[#34D399]' : 'text-amber-200'
+            }`}
+          >
+            {firebaseSaveFeedback.tone === 'synced' ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <HardDrive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{firebaseSaveFeedback.text}</span>
+          </p>
+        )}
+
+        {firebaseFormError && (
+          <div
+            role="alert"
+            className="rounded-xl bg-amber-400/10 border border-amber-400/30 px-4 py-3 text-xs text-amber-200"
+          >
+            {firebaseFormError}
+          </div>
+        )}
+
+        {/* Toggleable Firebase Web Config Panel */}
+        <div className="pt-1">
           <button
             type="button"
-            onClick={handleDisconnectFirebase}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-sm font-medium text-rose-300 cursor-pointer transition-colors min-h-[46px]"
+            onClick={() => setShowFirebaseConfigForm((prev) => !prev)}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-[#5EC2B1] hover:text-[#70D0BF] transition-colors cursor-pointer"
           >
-            <Unplug className="h-4 w-4 shrink-0" />
-            <span>Disconnect Firebase</span>
+            {showFirebaseConfigForm ? (
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>
+              {showFirebaseConfigForm
+                ? 'Hide Firebase Web Config'
+                : settings.firebaseConfig
+                ? `Edit ${activeProjectId} Firebase Config`
+                : `Configure ${SAHAYAK_FIREBASE_PROJECT_ID} Firebase Config`}
+            </span>
           </button>
-        )}
+
+          {showFirebaseConfigForm && (
+            <form
+              onSubmit={handleSaveAppAndSyncSettings}
+              noValidate
+              className="mt-4 pt-4 border-t border-white/[0.08] space-y-4"
+            >
+              {/* Quick Paste firebaseConfig Snippet */}
+              <div className="rounded-xl bg-[#0F1419] border border-white/[0.08] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label
+                    htmlFor="admin-fb-snippet"
+                    className="text-xs font-semibold text-[#5EC2B1]"
+                  >
+                    Quick Paste firebaseConfig Snippet
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleExtractSnippet}
+                    className="px-3.5 py-2 min-h-[38px] rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-semibold text-[#F5F3EE] cursor-pointer transition-colors"
+                  >
+                    Extract Fields
+                  </button>
+                </div>
+                <textarea
+                  id="admin-fb-snippet"
+                  rows={3}
+                  value={rawSnippet}
+                  onChange={(e) => setRawSnippet(e.target.value)}
+                  placeholder={
+                    'const firebaseConfig = {\n  apiKey: "...",\n  authDomain: "sahayak-andaman.firebaseapp.com",\n  projectId: "sahayak-andaman",\n  storageBucket: "sahayak-andaman.firebasestorage.app",\n  messagingSenderId: "...",\n  appId: "..."\n};'
+                  }
+                  className="w-full rounded-xl bg-[#171E26] border border-white/[0.08] px-3.5 py-2.5 font-mono text-xs text-[#E4ECF2] placeholder:text-[#667584]"
+                />
+              </div>
+
+              {/* Cleanly Aligned Firebase Web Config Inputs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
+                    API Key *
+                  </label>
+                  <input
+                    type="text"
+                    value={fbApiKey}
+                    onChange={(e) => setFbApiKey(e.target.value)}
+                    placeholder="AIzaSy..."
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
+                    Project ID *
+                  </label>
+                  <input
+                    type="text"
+                    value={fbProjectId}
+                    onChange={(e) => setFbProjectId(e.target.value)}
+                    placeholder="sahayak-andaman"
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
+                    Auth Domain
+                  </label>
+                  <input
+                    type="text"
+                    value={fbAuthDomain}
+                    onChange={(e) => setFbAuthDomain(e.target.value)}
+                    placeholder="sahayak-andaman.firebaseapp.com"
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
+                    App ID *
+                  </label>
+                  <input
+                    type="text"
+                    value={fbAppId}
+                    onChange={(e) => setFbAppId(e.target.value)}
+                    placeholder="1:1234567890:web:abcdef"
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
+                    Storage Bucket
+                  </label>
+                  <input
+                    type="text"
+                    value={fbStorageBucket}
+                    onChange={(e) => setFbStorageBucket(e.target.value)}
+                    placeholder="sahayak-andaman.firebasestorage.app"
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-[#C5D1DD] mb-1.5">
+                    Messaging Sender ID
+                  </label>
+                  <input
+                    type="text"
+                    value={fbMessagingSenderId}
+                    onChange={(e) => setFbMessagingSenderId(e.target.value)}
+                    placeholder="1234567890"
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+                <div className="sm:col-span-2 min-w-0">
+                  <label
+                    htmlFor="admin-fb-database-id"
+                    className="block text-xs font-medium text-[#C5D1DD] mb-1.5"
+                  >
+                    Firestore Database ID (default:{' '}
+                    <code className="font-mono text-[#5EC2B1]">
+                      {DEFAULT_FIRESTORE_DATABASE_ID}
+                    </code>
+                    )
+                  </label>
+                  <input
+                    id="admin-fb-database-id"
+                    type="text"
+                    value={fbDatabaseId}
+                    onChange={(e) => setFbDatabaseId(e.target.value)}
+                    placeholder={DEFAULT_FIRESTORE_DATABASE_ID}
+                    className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] focus:border-[#5EC2B1] px-3.5 py-2.5 min-h-[42px] font-mono text-xs text-[#F5F3EE]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  disabled={savingFirebase}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-xl bg-[#5EC2B1] hover:bg-[#70D0BF] disabled:opacity-60 text-[#0F1419] font-display font-bold text-sm cursor-pointer transition-colors"
+                >
+                  <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {savingFirebase
+                      ? `Checking ${fbProjectId.trim() || SAHAYAK_FIREBASE_PROJECT_ID}...`
+                      : 'Save App & Sync Settings'}
+                  </span>
+                </button>
+
+                {settings.firebaseConfig && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectFirebase}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-sm font-medium text-[#CBD5E1] cursor-pointer transition-colors"
+                  >
+                    <Unplug className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Use Local Backup Only</span>
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </div>
       </div>
-    </form>
+    </div>
   );
 };

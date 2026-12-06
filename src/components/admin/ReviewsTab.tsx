@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
+  CheckCircle2,
+  EyeOff,
+  MapPin,
   MessageSquareQuote,
   Pin,
   PinOff,
@@ -10,52 +11,56 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { CustomerReview, ServiceCategoryMeta } from '../../types';
+import { CustomerReview } from '../../types';
+
+const ISLAND_AREAS = [
+  'Sri Vijaya Puram',
+  'Aberdeen',
+  'Bambooflat',
+  'Garacharma',
+  'Junglighat',
+  'Phoenix Bay',
+  'Bathubasti',
+  'Haddo',
+  'Wimberlygunj',
+  'Diglipur',
+  'Rangat',
+  'Swaraj Dweep',
+];
 
 interface ReviewsTabProps {
   reviews: CustomerReview[];
-  categories: ServiceCategoryMeta[];
   onAddReview: (review: Omit<CustomerReview, 'id' | 'source'>) => Promise<void>;
-  onTogglePin: (review: CustomerReview) => Promise<void>;
-  onReorderReviews: (orderedReviews: CustomerReview[]) => Promise<void>;
+  onUpdateReview: (
+    review: CustomerReview,
+    updates: Partial<Omit<CustomerReview, 'id' | 'source'>>
+  ) => Promise<void>;
   onDeleteReview: (review: CustomerReview) => Promise<void>;
   onToast: (message: string) => void;
 }
 
 export const ReviewsTab: React.FC<ReviewsTabProps> = ({
   reviews,
-  categories,
   onAddReview,
-  onTogglePin,
-  onReorderReviews,
+  onUpdateReview,
   onDeleteReview,
   onToast,
 }) => {
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(reviews.length === 0);
   const [customerName, setCustomerName] = useState('');
-  const [serviceCategory, setServiceCategory] = useState(
-    categories[0]?.name || 'Home Nurse'
-  );
-  const [workerId, setWorkerId] = useState('');
+  const [area, setArea] = useState('Sri Vijaya Puram');
   const [rating, setRating] = useState<number>(5);
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [reviewText, setReviewText] = useState('');
-  const [pinned, setPinned] = useState(false);
+  const [approved, setApproved] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const sortedReviews = useMemo(() => {
     return [...reviews].sort((a, b) => {
-      if (a.pinned && !b.pinned) return -1;
-      if (!a.pinned && b.pinned) return 1;
-      const aHasOrder = typeof a.orderIndex === 'number';
-      const bHasOrder = typeof b.orderIndex === 'number';
-      if (aHasOrder && bHasOrder && a.orderIndex !== b.orderIndex) {
-        return (a.orderIndex ?? 0) - (b.orderIndex ?? 0);
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+        return a.pinned ? -1 : 1;
       }
-      if (aHasOrder && !bHasOrder) return -1;
-      if (!aHasOrder && bHasOrder) return 1;
       return b.date.localeCompare(a.date);
     });
   }, [reviews]);
@@ -63,54 +68,44 @@ export const ReviewsTab: React.FC<ReviewsTabProps> = ({
   const handleCreateReview = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    if (!customerName.trim() || !reviewText.trim()) {
-      setFormError('Please enter both customer name and review text.');
+
+    const trimmedName = customerName.trim();
+    const trimmedArea = area.trim() || 'Sri Vijaya Puram';
+    const trimmedText = reviewText.trim();
+
+    if (!trimmedName || !trimmedText) {
+      setFormError('Please enter both Customer Name and Review Text.');
       return;
     }
 
     setSubmitting(true);
     try {
       await onAddReview({
-        customerName: customerName.trim(),
-        serviceCategory: serviceCategory || categories[0]?.name || 'Home Service',
-        workerId: workerId.trim() ? workerId.trim().toUpperCase() : undefined,
+        customerName: trimmedName,
+        area: trimmedArea,
+        serviceCategory: trimmedArea,
         rating,
-        reviewText: reviewText.trim(),
-        date: date || new Date().toISOString().slice(0, 10),
-        pinned,
+        reviewText: trimmedText,
+        date: new Date().toISOString().slice(0, 10),
+        approved,
+        pinned: false,
         orderIndex: sortedReviews.length,
       });
+
       setCustomerName('');
-      setWorkerId('');
+      setArea('Sri Vijaya Puram');
       setRating(5);
       setReviewText('');
-      setPinned(false);
+      setApproved(true);
       setShowAddForm(false);
-      onToast('Customer review added and published');
+      onToast(
+        approved
+          ? 'Customer feedback added and approved for the website.'
+          : 'Customer feedback saved as pending.'
+      );
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleMove = async (index: number, direction: 'up' | 'down') => {
-    const targetIdx = direction === 'up' ? index - 1 : index + 1;
-    if (targetIdx < 0 || targetIdx >= sortedReviews.length) return;
-
-    const current = sortedReviews[index];
-    const target = sortedReviews[targetIdx];
-
-    // Keep pinned status consistent when swapping across pinned/unpinned boundary
-    const nextList = [...sortedReviews];
-    nextList[index] = target;
-    nextList[targetIdx] = current;
-
-    const reindexed = nextList.map((rev, idx) => ({
-      ...rev,
-      orderIndex: idx,
-    }));
-
-    await onReorderReviews(reindexed);
-    onToast('Review display order updated');
   };
 
   return (
@@ -118,298 +113,334 @@ export const ReviewsTab: React.FC<ReviewsTabProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-[#F5F3EE]">
-            Happy Customers Reviews
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F3EE]">
+            Customer Feedback
           </h2>
-          <p className="text-sm text-[#94A3B8] mt-1">
-            Pin top reviews, reorder how they appear on the website, or remove invalid entries. Only real 4-star &amp; 5-star reviews show on the public page.
+          <p className="text-sm text-[#9AA8B6] mt-1">
+            Add, approve, or remove genuine customer reviews synced with{' '}
+            <code className="font-mono text-[#5EC2B1]">sahayak_reviews</code> in{' '}
+            <code className="font-mono text-[#5EC2B1]">sahayak-andaman</code>. Approved 4★ &amp;
+            5★ feedback appears live on the website.
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setShowAddForm((prev) => !prev)}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold text-[#0F1419] bg-[#F5F3EE] hover:bg-white transition-colors shrink-0 cursor-pointer"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-display font-bold text-[#0F1419] bg-[#F5F3EE] hover:bg-white transition-colors shrink-0 cursor-pointer"
         >
           {showAddForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-          {showAddForm ? 'Close Form' : 'Add Review'}
+          <span>{showAddForm ? 'Close Form' : 'Add Feedback'}</span>
         </button>
       </div>
 
-      {/* Add Review Form */}
+      {/* Add Customer Feedback Form */}
       {showAddForm && (
         <form
           onSubmit={handleCreateReview}
-          className="rounded-2xl border border-white/[0.08] p-5 sm:p-6 space-y-4"
-          style={{ backgroundColor: 'var(--sahayak-surface)' }}
+          className="sahayak-card p-5 sm:p-6 space-y-5"
         >
-          <h3 className="text-base font-semibold text-[#F5F3EE]">
-            Add Verified Customer Review
-          </h3>
+          <div>
+            <h3 className="font-display text-base font-bold text-[#F5F3EE]">
+              Add Real Customer Feedback
+            </h3>
+            <p className="text-xs text-[#8E9CA9] mt-0.5">
+              Only enter genuine reviews received from residents across the Andaman &amp; Nicobar
+              Islands.
+            </p>
+          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
+              <label
+                htmlFor="feedback-customer-name"
+                className="block text-xs font-semibold text-[#C5D1DD] mb-1.5"
+              >
                 Customer Name *
               </label>
               <input
+                id="feedback-customer-name"
                 type="text"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="e.g. Rakesh Verma"
-                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F5F3EE] placeholder:text-[#64748B] focus:outline-none focus:border-[#5EC2B1]"
+                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 text-sm text-[#F5F3EE] placeholder:text-[#667584]"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                Service Category
-              </label>
-              <select
-                value={serviceCategory}
-                onChange={(e) => setServiceCategory(e.target.value)}
-                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F5F3EE] focus:outline-none focus:border-[#5EC2B1]"
+              <label
+                htmlFor="feedback-area"
+                className="block text-xs font-semibold text-[#C5D1DD] mb-1.5"
               >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.name}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                Rating
-              </label>
-              <select
-                value={rating}
-                onChange={(e) => setRating(Number(e.target.value))}
-                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F5F3EE] focus:outline-none focus:border-[#5EC2B1]"
-              >
-                <option value={5}>5 Stars (Featured)</option>
-                <option value={4}>4 Stars (Featured)</option>
-                <option value={3}>3 Stars (Hidden on Home)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                Worker ID (Optional)
+                Area in Andaman &amp; Nicobar Islands *
               </label>
               <input
+                id="feedback-area"
                 type="text"
-                value={workerId}
-                onChange={(e) => setWorkerId(e.target.value)}
-                placeholder="e.g. SHY-101"
-                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F5F3EE] placeholder:text-[#64748B] focus:outline-none focus:border-[#5EC2B1]"
+                list="andaman-areas-list"
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
+                placeholder="Sri Vijaya Puram, Aberdeen, Bambooflat..."
+                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 text-sm text-[#F5F3EE] placeholder:text-[#667584]"
+                required
               />
+              <datalist id="andaman-areas-list">
+                {ISLAND_AREAS.map((loc) => (
+                  <option key={loc} value={loc} />
+                ))}
+              </datalist>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+          {/* Quick Island Area Shortcuts */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-[#7E8D9C] mr-1">Quick areas:</span>
+            {ISLAND_AREAS.slice(0, 6).map((loc) => (
+              <button
+                key={loc}
+                type="button"
+                onClick={() => setArea(loc)}
+                className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer border ${
+                  area === loc
+                    ? 'bg-[#5EC2B1]/15 border-[#5EC2B1]/45 text-[#5EC2B1] font-semibold'
+                    : 'bg-[#0F1419] border-white/[0.08] text-[#9AA8B6] hover:text-[#F5F3EE]'
+                }`}
+              >
+                {loc}
+              </button>
+            ))}
+          </div>
+
+          {/* Interactive 1–5 Star Rating Selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
             <div>
-              <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                Review Date
-              </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F5F3EE] focus:outline-none focus:border-[#5EC2B1]"
-              />
+              <span className="block text-xs font-semibold text-[#C5D1DD] mb-2">
+                Star Rating (1–5) *
+              </span>
+              <div className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F1419] border border-white/[0.1] px-3 py-2">
+                {[1, 2, 3, 4, 5].map((starValue) => (
+                  <button
+                    key={starValue}
+                    type="button"
+                    onClick={() => setRating(starValue)}
+                    aria-label={`Rate ${starValue} out of 5 stars`}
+                    className="p-1 cursor-pointer transition-transform hover:scale-110"
+                  >
+                    <Star
+                      className={`h-5 w-5 ${
+                        starValue <= rating
+                          ? 'text-[#5EC2B1] fill-[#5EC2B1]'
+                          : 'text-white/20'
+                      }`}
+                    />
+                  </button>
+                ))}
+                <span className="ml-2 font-mono text-xs font-semibold text-[#F5F3EE] tabular-nums">
+                  {rating} / 5
+                </span>
+              </div>
             </div>
 
-            <label className="flex items-center gap-2.5 text-sm text-[#CBD5E1] cursor-pointer py-2.5">
+            <label className="flex items-center gap-2.5 text-sm text-[#D6E0EA] cursor-pointer sm:pt-5">
               <input
                 type="checkbox"
-                checked={pinned}
-                onChange={(e) => setPinned(e.target.checked)}
+                checked={approved}
+                onChange={(e) => setApproved(e.target.checked)}
                 className="w-4 h-4 rounded accent-[#5EC2B1]"
               />
-              Pin this review to the top
+              <span>Approve immediately for public website</span>
             </label>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-              Customer Review Text *
+            <label
+              htmlFor="feedback-text"
+              className="block text-xs font-semibold text-[#C5D1DD] mb-1.5"
+            >
+              Review Text *
             </label>
             <textarea
+              id="feedback-text"
               rows={3}
               value={reviewText}
               onChange={(e) => setReviewText(e.target.value)}
-              placeholder="Write the genuine feedback shared by the customer in Andaman & Nicobar Islands..."
-              className="w-full rounded-xl bg-[#0F1419] border border-white/[0.1] px-3.5 py-2.5 text-sm text-[#F5F3EE] placeholder:text-[#64748B] focus:outline-none focus:border-[#5EC2B1]"
+              placeholder="Write the genuine feedback shared by the customer..."
+              className="w-full rounded-xl bg-[#0F1419] border border-white/[0.12] focus:border-[#5EC2B1] px-4 py-3 text-sm text-[#F5F3EE] placeholder:text-[#667584]"
               required
             />
           </div>
 
           {formError && (
-            <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-3.5 py-2">
+            <p className="text-xs text-amber-200 bg-amber-400/10 border border-amber-400/25 rounded-xl px-3.5 py-2.5">
               {formError}
             </p>
           )}
 
-          <div className="grid grid-cols-1 sm:flex sm:items-center sm:justify-end gap-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="w-full sm:w-auto px-4 py-2.5 min-h-[44px] rounded-xl text-sm text-[#94A3B8] hover:text-[#F5F3EE] bg-[#0F1419] border border-white/[0.1] hover:bg-white/[0.05] transition-colors cursor-pointer"
+              className="w-full sm:w-auto px-4 py-2.5 min-h-[44px] rounded-xl text-sm text-[#94A3B8] hover:text-[#F5F3EE] bg-[#0F1419] border border-white/[0.1] transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="w-full sm:w-auto px-5 py-2.5 min-h-[44px] rounded-xl text-sm font-bold text-[#0F1419] transition-opacity disabled:opacity-60 cursor-pointer"
-              style={{ backgroundColor: 'var(--sahayak-accent)' }}
+              className="w-full sm:w-auto px-5 py-2.5 min-h-[44px] rounded-xl text-sm font-display font-bold text-[#0F1419] bg-[#5EC2B1] hover:bg-[#70D0BF] transition-colors disabled:opacity-60 cursor-pointer"
             >
-              {submitting ? 'Publishing...' : 'Publish Review'}
+              {submitting ? 'Saving...' : 'Save Feedback'}
             </button>
           </div>
         </form>
       )}
 
-      {/* Review List */}
+      {/* Feedback List */}
       {sortedReviews.length === 0 ? (
-        <div
-          className="rounded-2xl border border-white/[0.08] p-10 text-center"
-          style={{ backgroundColor: 'var(--sahayak-surface)' }}
-        >
-          <MessageSquareQuote className="w-10 h-10 text-[#5EC2B1]/60 mx-auto mb-3" />
-          <h3 className="text-base font-semibold text-[#F5F3EE]">
-            No customer reviews synced yet
+        <div className="sahayak-card p-10 text-center">
+          <MessageSquareQuote
+            className="w-10 h-10 text-[#5EC2B1]/60 mx-auto mb-3"
+            aria-hidden="true"
+          />
+          <h3 className="font-display text-base font-bold text-[#F5F3EE]">
+            No customer feedback synced yet
           </h3>
-          <p className="text-sm text-[#94A3B8] mt-1 max-w-md mx-auto">
-            Real reviews from Firestore (<code className="text-[#5EC2B1]">sahayak_reviews</code>) or verified reviews you add here will appear in this list.
+          <p className="text-sm text-[#9AA8B6] mt-1.5 max-w-md mx-auto leading-relaxed">
+            Real reviews from <code className="font-mono text-[#5EC2B1]">sahayak_reviews</code> or
+            feedback you add above will appear here and stay unified with the Sahayak Android App.
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {sortedReviews.map((review, index) => {
+          {sortedReviews.map((review) => {
+            const isApproved = review.approved !== false;
             const isDeleting = confirmDeleteId === review.id;
+            const displayArea = review.area || review.serviceCategory || 'Sri Vijaya Puram';
+
             return (
-              <div
-                key={review.id}
-                className={`rounded-2xl border p-5 transition-colors ${
-                  review.pinned
-                    ? 'border-[#5EC2B1]/40'
-                    : 'border-white/[0.08]'
+              <article
+                key={`${review.source}-${review.id}`}
+                className={`sahayak-card p-5 transition-colors ${
+                  review.pinned ? 'border-[#5EC2B1]/40' : ''
                 }`}
-                style={{ backgroundColor: 'var(--sahayak-surface)' }}
               >
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-                  <div className="space-y-2 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-mono text-[#64748B]">
-                        #{index + 1}
-                      </span>
-                      <h4 className="text-base font-semibold text-[#F5F3EE]">
+                  <div className="space-y-2.5 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                      <h4 className="font-display text-base font-bold text-[#F5F3EE]">
                         {review.customerName}
                       </h4>
-                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs font-semibold">
-                        <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                        {review.rating}.0
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#5EC2B1]">
+                        <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{displayArea}</span>
                       </span>
-                      <span className="text-xs px-2.5 py-0.5 rounded-md bg-white/[0.06] text-[#CBD5E1]">
-                        {review.serviceCategory}
+                      <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#F5F3EE] tabular-nums">
+                        <Star className="w-3.5 h-3.5 fill-[#5EC2B1] text-[#5EC2B1]" />
+                        <span>{review.rating}★</span>
                       </span>
-                      {review.workerId && (
-                        <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-[#5EC2B1]/10 text-[#5EC2B1] border border-[#5EC2B1]/20">
-                          {review.workerId}
-                        </span>
-                      )}
+                      <span
+                        className={`text-xs font-semibold ${
+                          isApproved ? 'text-[#10B981]' : 'text-amber-300'
+                        }`}
+                      >
+                        &middot; {isApproved ? 'Approved' : 'Hidden'}
+                      </span>
                       {review.pinned && (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
-                          <Pin className="w-3 h-3" />
-                          Pinned Top
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#5EC2B1]">
+                          <Pin className="w-3 h-3" aria-hidden="true" />
+                          <span>Pinned</span>
                         </span>
                       )}
                     </div>
 
-                    <p className="text-sm text-[#CBD5E1] leading-relaxed">
+                    <p className="text-sm text-[#D6E0EA] leading-relaxed">
                       &ldquo;{review.reviewText}&rdquo;
                     </p>
 
-                    <div className="flex items-center gap-3 text-xs text-[#64748B]">
-                      <span>Date: {review.date}</span>
-                      <span>&bull;</span>
-                      <span>
-                        Source: {review.source === 'firebase' ? 'Cloud Firestore' : 'Local Storage'}
-                      </span>
-                    </div>
+                    <p className="text-xs text-[#7E8D9C]">
+                      {review.date} &middot;{' '}
+                      {review.source === 'firebase' ? 'sahayak-andaman Cloud' : 'Local Backup'}
+                      {isApproved && review.rating < 4
+                        ? ' · Below 4★ (kept private in admin)'
+                        : ''}
+                    </p>
                   </div>
 
-                  {/* Controls — Clean 2-Column Grid on Mobile, Wrapped Row on Desktop */}
-                  <div className="pt-3 lg:pt-0 border-t lg:border-t-0 border-white/[0.07] grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 shrink-0">
+                  {/* Clean Actions: Approve/Hide, Pin/Unpin, Delete */}
+                  <div className="pt-3 lg:pt-0 border-t lg:border-t-0 border-white/[0.07] flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={async () => {
-                        await onTogglePin(review);
+                        await onUpdateReview(review, { approved: !isApproved });
                         onToast(
-                          review.pinned
-                            ? 'Review unpinned from top'
-                            : 'Review pinned to top of Home page'
+                          isApproved
+                            ? 'Feedback hidden from public website.'
+                            : 'Feedback approved and published live.'
                         );
                       }}
-                      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                        isApproved
+                          ? 'bg-[#10B981]/12 text-[#34D399] border-[#10B981]/30 hover:bg-[#10B981]/20'
+                          : 'bg-[#5EC2B1] text-[#0F1419] border-[#5EC2B1] hover:bg-[#70D0BF]'
+                      }`}
+                    >
+                      {isApproved ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Hide</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Approve</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onUpdateReview(review, { pinned: !review.pinned });
+                        onToast(review.pinned ? 'Feedback unpinned.' : 'Feedback pinned to top.');
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                         review.pinned
-                          ? 'bg-[#5EC2B1]/15 text-[#5EC2B1] border-[#5EC2B1]/30 hover:bg-[#5EC2B1]/25'
+                          ? 'bg-[#5EC2B1]/15 text-[#5EC2B1] border-[#5EC2B1]/35'
                           : 'bg-[#0F1419] text-[#CBD5E1] border-white/[0.1] hover:border-white/[0.2]'
                       }`}
                     >
                       {review.pinned ? (
                         <>
-                          <PinOff className="w-3.5 h-3.5 shrink-0" />
+                          <PinOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>Unpin</span>
                         </>
                       ) : (
                         <>
-                          <Pin className="w-3.5 h-3.5 shrink-0" />
-                          <span>Pin to Top</span>
+                          <Pin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Pin</span>
                         </>
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={index === 0}
-                      onClick={() => void handleMove(index, 'up')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#0F1419] border border-white/[0.1] text-xs sm:text-sm font-medium text-[#CBD5E1] hover:text-[#F5F3EE] hover:bg-white/[0.06] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5 shrink-0" />
-                      <span>Move Up</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={index === sortedReviews.length - 1}
-                      onClick={() => void handleMove(index, 'down')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl bg-[#0F1419] border border-white/[0.1] text-xs sm:text-sm font-medium text-[#CBD5E1] hover:text-[#F5F3EE] hover:bg-white/[0.06] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5 shrink-0" />
-                      <span>Move Down</span>
-                    </button>
-
                     {isDeleting ? (
-                      <div className="col-span-2 sm:col-span-1 grid grid-cols-2 sm:inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={async () => {
                             await onDeleteReview(review);
                             setConfirmDeleteId(null);
-                            onToast('Customer review deleted');
+                            onToast('Customer feedback deleted.');
                           }}
-                          className="px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold bg-red-500 text-white hover:bg-red-600 transition-colors cursor-pointer"
+                          className="px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold bg-rose-500 text-white hover:bg-rose-600 transition-colors cursor-pointer"
                         >
                           Confirm Delete
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm text-[#94A3B8] hover:text-[#F5F3EE] bg-[#0F1419] border border-white/[0.1] cursor-pointer"
+                          className="px-3 py-2 min-h-[40px] rounded-xl text-xs text-[#94A3B8] hover:text-[#F5F3EE] bg-[#0F1419] border border-white/[0.1] cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -418,15 +449,15 @@ export const ReviewsTab: React.FC<ReviewsTabProps> = ({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(review.id)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold text-red-400 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/20 hover:bg-rose-500/20 transition-colors cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Delete</span>
                       </button>
                     )}
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>

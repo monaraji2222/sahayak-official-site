@@ -37,9 +37,9 @@ export const DEFAULT_BRANDING = {
   primaryAccent: '#5EC2B1',
   backgroundColor: '#0F1419',
   cardSurfaceColor: '#171E26',
-  heroHeadline: 'Trusted Home Work & Care Across Andaman & Nicobar Islands',
+  heroHeadline: 'Trusted Home Services & Care Across the Andaman & Nicobar Islands',
   heroSubtitle:
-    'Find ID-verified maids, AC technicians, builders, hospital patient attendants, elderly caregivers, and more.',
+    'Book ID-verified maids, AC technicians, builders, hospital attendants, elderly caregivers, and connect with local blood donors—all inside the Sahayak Android App.',
 };
 
 export const SERVICE_CATEGORIES: ServiceCategoryMeta[] = [

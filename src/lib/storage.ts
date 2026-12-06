@@ -3,6 +3,7 @@ import {
   BloodDonor,
   BrandingSettings,
   CustomerReview,
+  FirebaseConfigInput,
   OwnerSettings,
   ServiceCategoryMeta,
   WorkerProfile,
@@ -14,12 +15,71 @@ const LOCAL_REVIEWS_KEY = 'sahayak_local_reviews_v1';
 const LOCAL_BLOOD_DONORS_KEY = 'sahayak_blood_donors_v1';
 const LOCAL_CATEGORIES_KEY = 'sahayak_categories_v1';
 
-export const DEFAULT_APK_PATH = '/sahayak.apk';
-export const APK_DOWNLOAD_FILENAME = 'Sahayak-Andaman.apk';
+export const DEFAULT_GITHUB_APK_URL =
+  'https://github.com/monaraji2222/sahayak-official-site/releases/download/v1.0/sahayak.2.apk';
+export const DEFAULT_APK_PATH = DEFAULT_GITHUB_APK_URL;
+export const LOCAL_FALLBACK_APK_PATH = '/sahayak.apk';
+export const DEFAULT_APP_VERSION_LABEL = 'v1.0 • 26.4 MB • Android';
+export const APK_DOWNLOAD_FILENAME = 'sahayak.2.apk';
+export const SAHAYAK_FIREBASE_PROJECT_ID = 'sahayak-andaman';
+export const DEFAULT_FIRESTORE_DATABASE_ID =
+  'ai-studio-android-sahayak-106a242b-1dd2-46c4-917b-233d3e1ccc70';
+
+export function getEnvFirebaseConfig(): FirebaseConfigInput | null {
+  const env = import.meta.env;
+  const apiKey = typeof env.VITE_FIREBASE_API_KEY === 'string' ? env.VITE_FIREBASE_API_KEY.trim() : '';
+  const appId = typeof env.VITE_FIREBASE_APP_ID === 'string' ? env.VITE_FIREBASE_APP_ID.trim() : '';
+  const projectId =
+    typeof env.VITE_FIREBASE_PROJECT_ID === 'string' && env.VITE_FIREBASE_PROJECT_ID.trim()
+      ? env.VITE_FIREBASE_PROJECT_ID.trim()
+      : SAHAYAK_FIREBASE_PROJECT_ID;
+
+  if (!apiKey || !appId || !projectId) {
+    return null;
+  }
+
+  const authDomain =
+    typeof env.VITE_FIREBASE_AUTH_DOMAIN === 'string' && env.VITE_FIREBASE_AUTH_DOMAIN.trim()
+      ? env.VITE_FIREBASE_AUTH_DOMAIN.trim()
+      : `${projectId}.firebaseapp.com`;
+
+  const storageBucket =
+    typeof env.VITE_FIREBASE_STORAGE_BUCKET === 'string' && env.VITE_FIREBASE_STORAGE_BUCKET.trim()
+      ? env.VITE_FIREBASE_STORAGE_BUCKET.trim()
+      : `${projectId}.firebasestorage.app`;
+
+  const messagingSenderId =
+    typeof env.VITE_FIREBASE_MESSAGING_SENDER_ID === 'string'
+      ? env.VITE_FIREBASE_MESSAGING_SENDER_ID.trim()
+      : '';
+
+  const rawDatabaseId =
+    (typeof env.VITE_FIREBASE_FIRESTORE_DATABASE_ID === 'string' &&
+      env.VITE_FIREBASE_FIRESTORE_DATABASE_ID.trim()) ||
+    (typeof env.VITE_FIREBASE_DATABASE_ID === 'string' &&
+      env.VITE_FIREBASE_DATABASE_ID.trim()) ||
+    '';
+  const databaseId =
+    rawDatabaseId && rawDatabaseId !== '(default)'
+      ? rawDatabaseId
+      : DEFAULT_FIRESTORE_DATABASE_ID;
+
+  return {
+    apiKey,
+    authDomain,
+    projectId,
+    storageBucket,
+    messagingSenderId,
+    appId,
+    databaseId,
+    firestoreDatabaseId: databaseId,
+  };
+}
 
 export const DEFAULT_OWNER_SETTINGS: OwnerSettings = {
   liveAppUrl: '',
   apkDownloadUrl: DEFAULT_APK_PATH,
+  appVersionLabel: DEFAULT_APP_VERSION_LABEL,
   apkSourceType: 'builtin',
   ownerPin: '123456',
   branding: { ...DEFAULT_BRANDING },
@@ -35,13 +95,25 @@ export function formatFileSizeMb(bytes?: number | null): string {
   return `${mb.toFixed(mb >= 10 ? 1 : 2)} MB`;
 }
 
-export function sanitizeExternalUrl(raw: string | undefined | null): string {
+function cleanRawUrlInput(raw: string | undefined | null): string {
   if (!raw) return '';
-  const trimmed = raw.trim();
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
+export function sanitizeExternalUrl(raw: string | undefined | null): string {
+  const trimmed = cleanRawUrlInput(raw);
   if (!trimmed) return '';
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    const hasValidProtocol = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    const hasValidHost =
+      Boolean(parsed.hostname) &&
+      (parsed.hostname.includes('.') || parsed.hostname === 'localhost');
+    if (hasValidProtocol && hasValidHost) {
       return parsed.toString();
     }
     return '';
@@ -50,15 +122,48 @@ export function sanitizeExternalUrl(raw: string | undefined | null): string {
   }
 }
 
+function repairStaleSahayakGithubUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+
+    if (
+      (host === 'github.com' ||
+        host === 'www.github.com' ||
+        host === 'raw.githubusercontent.com') &&
+      pathLower.includes('monaraji2222')
+    ) {
+      // Allow valid future release tags (e.g. /releases/download/v2.0/file.apk),
+      // while repairing any broken, missing-segment, or wrong v1.0 asset URLs.
+      const validFutureRelease =
+        host === 'github.com' &&
+        /^\/monaraji2222\/sahayak-official-site\/releases\/download\/v(?!1\.0\/)[^/]+\/[^/]+\.apk$/i.test(
+          parsed.pathname
+        );
+      if (validFutureRelease) {
+        return parsed.toString();
+      }
+      return DEFAULT_GITHUB_APK_URL;
+    }
+  } catch {
+    // Fallback handled by caller
+  }
+  return url;
+}
+
 export function normalizeApkDownloadUrl(raw: string | undefined | null): {
   url: string;
   convertedFromDrive: boolean;
 } {
-  if (!raw) return { url: '', convertedFromDrive: false };
-  const trimmed = raw.trim();
+  const trimmed = cleanRawUrlInput(raw);
   if (!trimmed) return { url: '', convertedFromDrive: false };
 
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+  if (trimmed === LOCAL_FALLBACK_APK_PATH) {
+    return { url: DEFAULT_GITHUB_APK_URL, convertedFromDrive: false };
+  }
+
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/\s/.test(trimmed)) {
     return { url: trimmed, convertedFromDrive: false };
   }
 
@@ -88,12 +193,12 @@ export function normalizeApkDownloadUrl(raw: string | undefined | null): {
     // Fallback to validated URL
   }
 
-  return { url: safe, convertedFromDrive: false };
+  return { url: repairStaleSahayakGithubUrl(safe), convertedFromDrive: false };
 }
 
 export function resolveApkDownloadUrl(configuredApkUrl: string | undefined | null): string {
   const { url } = normalizeApkDownloadUrl(configuredApkUrl);
-  return url || DEFAULT_APK_PATH;
+  return url || DEFAULT_GITHUB_APK_URL;
 }
 
 export function isCrossOriginUrl(url: string): boolean {
@@ -114,10 +219,11 @@ export function triggerDirectApkDownload(
   const resolved = resolveApkDownloadUrl(url);
   const anchor = document.createElement('a');
   anchor.href = resolved;
-  anchor.setAttribute('download', filename);
   anchor.rel = 'noopener noreferrer';
   if (isCrossOriginUrl(resolved)) {
     anchor.target = '_blank';
+  } else {
+    anchor.setAttribute('download', filename);
   }
   anchor.style.display = 'none';
   document.body.appendChild(anchor);
@@ -126,30 +232,69 @@ export function triggerDirectApkDownload(
 }
 
 export function loadOwnerSettings(): OwnerSettings {
+  const envFirebaseConfig = getEnvFirebaseConfig();
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_OWNER_SETTINGS, branding: { ...DEFAULT_BRANDING } };
+    if (!raw) {
+      return {
+        ...DEFAULT_OWNER_SETTINGS,
+        branding: { ...DEFAULT_BRANDING },
+        firebaseConfig: envFirebaseConfig,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<OwnerSettings>;
     const rawBranding = (parsed.branding || {}) as Partial<BrandingSettings>;
 
-    const loadedApkUrl =
-      typeof parsed.apkDownloadUrl === 'string' && parsed.apkDownloadUrl.trim()
-        ? parsed.apkDownloadUrl.trim()
-        : DEFAULT_APK_PATH;
+    const rawLoadedApkUrl =
+      typeof parsed.apkDownloadUrl === 'string' ? parsed.apkDownloadUrl.trim() : '';
+    const loadedApkUrl = resolveApkDownloadUrl(rawLoadedApkUrl);
     const loadedApkSource: OwnerSettings['apkSourceType'] =
-      parsed.apkSourceType === 'builtin' ||
-      parsed.apkSourceType === 'firebase-storage' ||
-      parsed.apkSourceType === 'custom-url'
-        ? parsed.apkSourceType
-        : loadedApkUrl === DEFAULT_APK_PATH
+      loadedApkUrl === DEFAULT_GITHUB_APK_URL
         ? 'builtin'
-        : loadedApkUrl.includes('firebasestorage.googleapis.com')
+        : parsed.apkSourceType === 'firebase-storage' ||
+          loadedApkUrl.includes('firebasestorage.googleapis.com')
         ? 'firebase-storage'
         : 'custom-url';
+
+    const rawSavedDbId = (
+      parsed.firebaseConfig?.firestoreDatabaseId ||
+      parsed.firebaseConfig?.databaseId ||
+      ''
+    ).trim();
+    const savedDatabaseId =
+      rawSavedDbId && rawSavedDbId !== '(default)'
+        ? rawSavedDbId
+        : DEFAULT_FIRESTORE_DATABASE_ID;
+
+    const savedFirebaseConfig: FirebaseConfigInput | null =
+      parsed.firebaseConfig &&
+      typeof parsed.firebaseConfig.apiKey === 'string' &&
+      parsed.firebaseConfig.apiKey.trim() &&
+      typeof parsed.firebaseConfig.projectId === 'string' &&
+      parsed.firebaseConfig.projectId.trim() &&
+      typeof parsed.firebaseConfig.appId === 'string' &&
+      parsed.firebaseConfig.appId.trim()
+        ? {
+            apiKey: parsed.firebaseConfig.apiKey.trim(),
+            authDomain:
+              parsed.firebaseConfig.authDomain?.trim() ||
+              `${parsed.firebaseConfig.projectId.trim()}.firebaseapp.com`,
+            projectId: parsed.firebaseConfig.projectId.trim(),
+            storageBucket: parsed.firebaseConfig.storageBucket?.trim() || '',
+            messagingSenderId: parsed.firebaseConfig.messagingSenderId?.trim() || '',
+            appId: parsed.firebaseConfig.appId.trim(),
+            databaseId: savedDatabaseId,
+            firestoreDatabaseId: savedDatabaseId,
+          }
+        : null;
 
     return {
       liveAppUrl: typeof parsed.liveAppUrl === 'string' ? parsed.liveAppUrl : '',
       apkDownloadUrl: loadedApkUrl,
+      appVersionLabel:
+        typeof parsed.appVersionLabel === 'string' && parsed.appVersionLabel.trim()
+          ? parsed.appVersionLabel.trim()
+          : DEFAULT_APP_VERSION_LABEL,
       apkFileName: typeof parsed.apkFileName === 'string' ? parsed.apkFileName : undefined,
       apkFileSizeBytes:
         typeof parsed.apkFileSizeBytes === 'number' && parsed.apkFileSizeBytes > 0
@@ -178,30 +323,28 @@ export function loadOwnerSettings(): OwnerSettings {
             ? rawBranding.cardSurfaceColor
             : DEFAULT_BRANDING.cardSurfaceColor,
         heroHeadline:
-          typeof rawBranding.heroHeadline === 'string' && rawBranding.heroHeadline.trim()
+          typeof rawBranding.heroHeadline === 'string' &&
+          rawBranding.heroHeadline.trim() &&
+          rawBranding.heroHeadline.trim() !==
+            'Trusted Home Work & Care Across Andaman & Nicobar Islands'
             ? rawBranding.heroHeadline
             : DEFAULT_BRANDING.heroHeadline,
         heroSubtitle:
-          typeof rawBranding.heroSubtitle === 'string' && rawBranding.heroSubtitle.trim()
+          typeof rawBranding.heroSubtitle === 'string' &&
+          rawBranding.heroSubtitle.trim() &&
+          rawBranding.heroSubtitle.trim() !==
+            'Verified local maids, builders, technicians, hospital attendants, and free emergency blood support.'
             ? rawBranding.heroSubtitle
             : DEFAULT_BRANDING.heroSubtitle,
       },
-      firebaseConfig:
-        parsed.firebaseConfig &&
-        typeof parsed.firebaseConfig.apiKey === 'string' &&
-        typeof parsed.firebaseConfig.projectId === 'string'
-          ? {
-              apiKey: parsed.firebaseConfig.apiKey,
-              authDomain: parsed.firebaseConfig.authDomain || '',
-              projectId: parsed.firebaseConfig.projectId,
-              storageBucket: parsed.firebaseConfig.storageBucket || '',
-              messagingSenderId: parsed.firebaseConfig.messagingSenderId || '',
-              appId: parsed.firebaseConfig.appId || '',
-            }
-          : null,
+      firebaseConfig: savedFirebaseConfig || envFirebaseConfig,
     };
   } catch {
-    return { ...DEFAULT_OWNER_SETTINGS, branding: { ...DEFAULT_BRANDING } };
+    return {
+      ...DEFAULT_OWNER_SETTINGS,
+      branding: { ...DEFAULT_BRANDING },
+      firebaseConfig: envFirebaseConfig,
+    };
   }
 }
 
