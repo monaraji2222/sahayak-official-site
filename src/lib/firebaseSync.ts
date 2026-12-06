@@ -292,7 +292,18 @@ export interface FirebaseSubscriptionCallbacks {
   onBloodDonors: (donors: BloodDonor[]) => void;
   onCategories: (categories: ServiceCategoryMeta[]) => void;
   onCloudConfig: (
-    config: Partial<Pick<OwnerSettings, 'liveAppUrl' | 'apkDownloadUrl' | 'ownerPin'>> & {
+    config: Partial<
+      Pick<
+        OwnerSettings,
+        | 'liveAppUrl'
+        | 'apkDownloadUrl'
+        | 'apkFileName'
+        | 'apkFileSizeBytes'
+        | 'apkUploadedAt'
+        | 'apkSourceType'
+        | 'ownerPin'
+      >
+    > & {
       branding?: Partial<BrandingSettings>;
     }
   ) => void;
@@ -408,6 +419,18 @@ export async function startFirebaseSync(
             liveAppUrl: typeof data.liveAppUrl === 'string' ? data.liveAppUrl : undefined,
             apkDownloadUrl:
               typeof data.apkDownloadUrl === 'string' ? data.apkDownloadUrl : undefined,
+            apkFileName:
+              typeof data.apkFileName === 'string' ? data.apkFileName : undefined,
+            apkFileSizeBytes:
+              typeof data.apkFileSizeBytes === 'number' ? data.apkFileSizeBytes : undefined,
+            apkUploadedAt:
+              typeof data.apkUploadedAt === 'string' ? data.apkUploadedAt : undefined,
+            apkSourceType:
+              data.apkSourceType === 'builtin' ||
+              data.apkSourceType === 'firebase-storage' ||
+              data.apkSourceType === 'custom-url'
+                ? data.apkSourceType
+                : undefined,
             ownerPin:
               typeof data.ownerPin === 'string' && /^\d{6}$/.test(data.ownerPin)
                 ? data.ownerPin
@@ -435,6 +458,86 @@ export async function startFirebaseSync(
   }
 }
 
+export const APK_STORAGE_PATH = 'sahayak-releases/sahayak.apk';
+
+export async function uploadApkToFirebaseStorage(
+  file: File,
+  config: FirebaseConfigInput,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  if (!config.apiKey.trim() || !config.projectId.trim() || !config.storageBucket.trim()) {
+    throw new Error('Firebase Storage Bucket is not configured.');
+  }
+
+  const [{ app }, storage] = await Promise.all([
+    loadFirebaseModules(),
+    import('firebase/storage'),
+  ]);
+
+  let targetApp = activeApp;
+  if (!targetApp) {
+    const existing = app.getApps().find((a) => a.name === DYNAMIC_APP_NAME);
+    targetApp =
+      existing ||
+      app.initializeApp(
+        {
+          apiKey: config.apiKey.trim(),
+          authDomain: config.authDomain.trim() || `${config.projectId.trim()}.firebaseapp.com`,
+          projectId: config.projectId.trim(),
+          storageBucket: config.storageBucket.trim(),
+          messagingSenderId: config.messagingSenderId.trim() || undefined,
+          appId: config.appId.trim(),
+        },
+        DYNAMIC_APP_NAME
+      );
+  }
+
+  const firebaseStorage = storage.getStorage(targetApp, config.storageBucket.trim());
+  const apkRef = storage.ref(firebaseStorage, APK_STORAGE_PATH);
+
+  const uploadTask = storage.uploadBytesResumable(apkRef, file, {
+    contentType: 'application/vnd.android.package-archive',
+    contentDisposition: 'attachment; filename="Sahayak-Andaman.apk"',
+    cacheControl: 'public, max-age=300',
+  });
+
+  return new Promise<string>((resolve, reject) => {
+    uploadTask.on(
+      'state_changed',
+      (snapshot) => {
+        if (snapshot.totalBytes > 0 && onProgress) {
+          const pct = Math.min(
+            100,
+            Math.max(0, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100))
+          );
+          onProgress(pct);
+        }
+      },
+      (err) => {
+        reject(
+          new Error(
+            err.message ||
+              'Firebase Storage upload failed. Verify your Storage Bucket and Firebase Storage rules.'
+          )
+        );
+      },
+      async () => {
+        try {
+          if (onProgress) onProgress(100);
+          const downloadUrl = await storage.getDownloadURL(uploadTask.snapshot.ref);
+          resolve(downloadUrl);
+        } catch (err) {
+          reject(
+            err instanceof Error
+              ? err
+              : new Error('Uploaded APK, but failed to retrieve direct download URL.')
+          );
+        }
+      }
+    );
+  });
+}
+
 export async function pushConfigToFirebase(settings: OwnerSettings): Promise<boolean> {
   if (!activeDb) return false;
   try {
@@ -444,6 +547,10 @@ export async function pushConfigToFirebase(settings: OwnerSettings): Promise<boo
       {
         liveAppUrl: settings.liveAppUrl,
         apkDownloadUrl: settings.apkDownloadUrl,
+        apkFileName: settings.apkFileName || '',
+        apkFileSizeBytes: settings.apkFileSizeBytes || 0,
+        apkUploadedAt: settings.apkUploadedAt || '',
+        apkSourceType: settings.apkSourceType || 'builtin',
         ownerPin: settings.ownerPin,
         branding: settings.branding || DEFAULT_BRANDING,
         updatedAt: new Date().toISOString(),

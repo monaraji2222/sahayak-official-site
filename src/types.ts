@@ -109,6 +109,10 @@ export interface FirebaseConfigInput {
 export interface OwnerSettings {
   liveAppUrl: string;
   apkDownloadUrl: string;
+  apkFileName?: string;
+  apkFileSizeBytes?: number;
+  apkUploadedAt?: string;
+  apkSourceType?: 'builtin' | 'firebase-storage' | 'custom-url';
   ownerPin: string;
   branding: BrandingSettings;
   firebaseConfig: FirebaseConfigInput | null;

@@ -19,11 +19,21 @@ export const APK_DOWNLOAD_FILENAME = 'Sahayak-Andaman.apk';
 
 export const DEFAULT_OWNER_SETTINGS: OwnerSettings = {
   liveAppUrl: '',
-  apkDownloadUrl: '',
+  apkDownloadUrl: DEFAULT_APK_PATH,
+  apkSourceType: 'builtin',
   ownerPin: '123456',
   branding: { ...DEFAULT_BRANDING },
   firebaseConfig: null,
 };
+
+export function formatFileSizeMb(bytes?: number | null): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 0.1) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${mb.toFixed(mb >= 10 ? 1 : 2)} MB`;
+}
 
 export function sanitizeExternalUrl(raw: string | undefined | null): string {
   if (!raw) return '';
@@ -86,6 +96,17 @@ export function resolveApkDownloadUrl(configuredApkUrl: string | undefined | nul
   return url || DEFAULT_APK_PATH;
 }
 
+export function isCrossOriginUrl(url: string): boolean {
+  if (!url || (url.startsWith('/') && !url.startsWith('//'))) return false;
+  try {
+    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'https://sahayak.local');
+    if (typeof window === 'undefined') return true;
+    return parsed.origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function triggerDirectApkDownload(
   url: string,
   filename: string = APK_DOWNLOAD_FILENAME
@@ -94,6 +115,10 @@ export function triggerDirectApkDownload(
   const anchor = document.createElement('a');
   anchor.href = resolved;
   anchor.setAttribute('download', filename);
+  anchor.rel = 'noopener noreferrer';
+  if (isCrossOriginUrl(resolved)) {
+    anchor.target = '_blank';
+  }
   anchor.style.display = 'none';
   document.body.appendChild(anchor);
   anchor.click();
@@ -107,9 +132,32 @@ export function loadOwnerSettings(): OwnerSettings {
     const parsed = JSON.parse(raw) as Partial<OwnerSettings>;
     const rawBranding = (parsed.branding || {}) as Partial<BrandingSettings>;
 
+    const loadedApkUrl =
+      typeof parsed.apkDownloadUrl === 'string' && parsed.apkDownloadUrl.trim()
+        ? parsed.apkDownloadUrl.trim()
+        : DEFAULT_APK_PATH;
+    const loadedApkSource: OwnerSettings['apkSourceType'] =
+      parsed.apkSourceType === 'builtin' ||
+      parsed.apkSourceType === 'firebase-storage' ||
+      parsed.apkSourceType === 'custom-url'
+        ? parsed.apkSourceType
+        : loadedApkUrl === DEFAULT_APK_PATH
+        ? 'builtin'
+        : loadedApkUrl.includes('firebasestorage.googleapis.com')
+        ? 'firebase-storage'
+        : 'custom-url';
+
     return {
       liveAppUrl: typeof parsed.liveAppUrl === 'string' ? parsed.liveAppUrl : '',
-      apkDownloadUrl: typeof parsed.apkDownloadUrl === 'string' ? parsed.apkDownloadUrl : '',
+      apkDownloadUrl: loadedApkUrl,
+      apkFileName: typeof parsed.apkFileName === 'string' ? parsed.apkFileName : undefined,
+      apkFileSizeBytes:
+        typeof parsed.apkFileSizeBytes === 'number' && parsed.apkFileSizeBytes > 0
+          ? parsed.apkFileSizeBytes
+          : undefined,
+      apkUploadedAt:
+        typeof parsed.apkUploadedAt === 'string' ? parsed.apkUploadedAt : undefined,
+      apkSourceType: loadedApkSource,
       ownerPin:
         typeof parsed.ownerPin === 'string' && /^\d{6}$/.test(parsed.ownerPin)
           ? parsed.ownerPin

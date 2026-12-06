@@ -192,6 +192,15 @@ export default function App() {
             liveAppUrl: cloud.liveAppUrl !== undefined ? cloud.liveAppUrl : prev.liveAppUrl,
             apkDownloadUrl:
               cloud.apkDownloadUrl !== undefined ? cloud.apkDownloadUrl : prev.apkDownloadUrl,
+            apkFileName: cloud.apkFileName !== undefined ? cloud.apkFileName : prev.apkFileName,
+            apkFileSizeBytes:
+              cloud.apkFileSizeBytes !== undefined
+                ? cloud.apkFileSizeBytes
+                : prev.apkFileSizeBytes,
+            apkUploadedAt:
+              cloud.apkUploadedAt !== undefined ? cloud.apkUploadedAt : prev.apkUploadedAt,
+            apkSourceType:
+              cloud.apkSourceType !== undefined ? cloud.apkSourceType : prev.apkSourceType,
             ownerPin: cloud.ownerPin !== undefined ? cloud.ownerPin : prev.ownerPin,
             branding: cloud.branding
               ? {

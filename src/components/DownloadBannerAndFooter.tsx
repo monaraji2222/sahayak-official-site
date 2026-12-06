@@ -49,7 +49,7 @@ export const DownloadAppBanner: React.FC<DownloadAppBannerProps> = ({
               <button
                 type="button"
                 onClick={onDownloadClick}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#F5F3EE] hover:bg-white text-[#0F1419] font-display font-bold text-sm whitespace-nowrap transition-colors cursor-pointer min-h-[48px] sahayak-glow-cta"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 min-h-[46px] rounded-xl bg-[#F5F3EE] hover:bg-white text-[#0F1419] font-display font-semibold text-sm whitespace-nowrap transition-colors cursor-pointer sahayak-glow-cta"
               >
                 <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Download Sahayak App</span>
@@ -59,7 +59,7 @@ export const DownloadAppBanner: React.FC<DownloadAppBannerProps> = ({
               <button
                 type="button"
                 onClick={onOpenWebAppClick}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#0F1419]/70 hover:bg-[#0F1419] border border-white/[0.16] hover:border-[#5EC2B1]/55 text-[#F5F3EE] font-display font-semibold text-sm whitespace-nowrap transition-colors cursor-pointer min-h-[48px]"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] rounded-xl bg-[#0F1419]/75 hover:bg-[#0F1419] border border-white/[0.16] hover:border-[#5EC2B1]/55 text-[#F5F3EE] font-display font-semibold text-sm whitespace-nowrap transition-colors cursor-pointer"
               >
                 <ExternalLink className="h-4 w-4 text-[#5EC2B1] shrink-0" aria-hidden="true" />
                 <span>Open Web App</span>
